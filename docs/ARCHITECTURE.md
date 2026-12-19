@@ -18,13 +18,15 @@ flowchart LR
 | Path | Responsibility |
 | --- | --- |
 | `main.js`, `preload.js` | Electron lifecycle, native integrations, IPC and local credential storage |
-| `renderer/App.tsx`, `renderer/entry.tsx` | React component markup and bundled renderer entry point |
-| `renderer/controller.js` | Existing UI state, event handlers and IPC calls |
+| `renderer/entry.tsx`, `renderer/App.tsx` | Bundled renderer entry point and panel layout |
+| `renderer/components/*.tsx` | Typed React panels: login, drive, sync, options, shell |
+| `renderer/store.ts`, `renderer/actions.ts`, `renderer/api.ts` | External store (coalesced, paused while hidden), actions and the typed preload API |
 | `renderer/tailwind.css`, `renderer/style.css` | Tailwind utility layer and project styles |
 | `src/engine.js` | Login, local index, mount lifecycle, synchronization and state |
 | `src/webdav.js` | Local authenticated filesystem protocol, streaming writes and reads |
-| `src/telegram.js` | Telegram requests, multipart uploads, downloads and bounded preview work |
-| `src/mount.js` | rclone, WinFsp or FUSE mount and account-scoped cache recovery |
+| `src/telegram.js` | Telegram requests, pooled multipart uploads, downloads and bounded preview work |
+| `src/proxy.js` | SOCKS5/MTProto proxy validation and proxy link parsing |
+| `src/mount.js` | rclone, WinFsp or FUSE mount, process-tree cleanup, stale-mount recovery and account-scoped cache recovery |
 | `src/index-store.js` | File and directory metadata and index persistence |
 | `src/previas.js`, `src/miniaturas.js` | Bounded read cache and optional Windows thumbnails |
 | `src/cifra.js` | Optional file encryption and key wrapping |
@@ -33,9 +35,19 @@ flowchart LR
 
 File managers may seek, preallocate and resize files. The rclone write cache stages files locally and uploads them when closed. Full cache mode also caches reads. Uploads commit to the index only after all Telegram segments complete. New segments are at most 256 MiB, with 512 KiB Telegram parts. Existing indexes remain readable.
 
+Upload parts travel over a pool of four dedicated MTProto connections (same auth key, separate sessions), with at most 12 parts in flight across all uploads. Every part attempt times out after 120 s and every download chunk after 60 s, so a dead socket after sleep or a network change cannot hang a transfer. Segment N is finalized in the background while segment N+1 streams.
+
+When the encryption key is loaded, rclone runs with `--vfs-cache-mode=writes` and a one-minute cache max age, so uploaded plaintext copies are evicted quickly. Files still waiting to upload stay in the cache unencrypted; full-disk encryption is the documented protection.
+
 Dirty cached files are retained across unmounts. Stable, account-scoped mount names isolate pending uploads between Telegram accounts and channels. Preview work is bounded and yields to active uploads. Windows shell thumbnails are optional and disabled by default.
 
 Windows mounts use a drive letter with WinFsp. macOS and Linux use `~/Tele2Drive` with their native FUSE prerequisites. macOS/Linux integration remains experimental until real-device tests pass.
+
+## Resource and shutdown model
+
+The Electron main process also serves WebDAV, so anything that blocks it stalls rclone and therefore Explorer. Routine disk writes (log, index, index base copy, thumbnail list) are asynchronous; only the final shutdown save is synchronous. While the window is hidden in the tray, state pushes to the renderer stop, the tray menu is rebuilt only on change and background polling is spaced out (changes every 5 min, folders every 10 min, full reconciliation every 30 min).
+
+Quitting is bounded: every shutdown step is time-boxed, the whole rclone process tree is killed (`taskkill /T /F` on Windows), and a forced exit follows after 25 s. The rclone PID is recorded so a leftover process from a crash is killed at the next start. On macOS and Linux a dead FUSE mount is detached before mounting and after unmounting.
 
 ## Data boundaries
 
