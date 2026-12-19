@@ -18,7 +18,7 @@
     "clean": "node build/limpar.js",
     "dist:personal": "corepack pnpm build:renderer && node build/limpar-dist.js && electron-builder --win nsis portable --publish never && node build/limpar-dist.js && node build/limpar.js",
     "dist:public": "corepack pnpm build:renderer && node build/limpar-dist.js && electron-builder --config build/public.config.js --publish never && node build/limpar-dist.js && node build/limpar.js",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json"
   },
   "build": {
     "appId": "com.dimzfrantic.tele2drive",
@@ -80,6 +80,7 @@
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.5",
+    "@types/node": "^24.19.4",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "electron": "^45.8.2",
