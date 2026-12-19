@@ -54,7 +54,15 @@ class DriveServer {
     });
   }
 
-  close() { return new Promise((r) => (this.server ? this.server.close(() => r()) : r())); }
+  close() {
+    return new Promise((r) => {
+      if (!this.server) return r();
+      this.server.close(() => r());
+      // server.close() alone waits for every keep-alive/in-flight connection (rclone keeps them
+      // open), so unmount/quit could hang. Drop them: unfinished uploads are cleaned up by _put.
+      if (typeof this.server.closeAllConnections === 'function') this.server.closeAllConnections();
+    });
+  }
 
   _fail(res, e) {
     const map = { ENOENT: 404, EEXIST: 412, EISDIR: 405, ENOTDIR: 409, EPERM: 403, EACCES: 403, EINVAL: 400 };

@@ -315,7 +315,7 @@ class TelegramStorage {
   // ---------- Envio ----------
   /** Envia um arquivo local como documento. Retorna {msgId, size}. */
   async uploadFile(localPath, displayName, caption, onProgress, ref) {
-    const size = fs.statSync(localPath).size;
+    const size = (await fs.promises.stat(localPath)).size; // async: never block the main thread
     const file = new CustomFile(displayName || path.basename(localPath), size, localPath);
     const msg = await this.client.sendFile(ref ? this._peerDe(ref) : this.peer, {
       file,

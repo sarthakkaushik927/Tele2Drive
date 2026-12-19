@@ -28,6 +28,11 @@ class IndexStore {
     this.rev = 0;
     this.onChange = null;
     this._saveTimer = null;
+    this._saveChain = Promise.resolve();
+    this._saveQueued = false;
+    this._saveSeq = 0;
+    this._saveGen = 0;
+    this.lastSaveError = null;
     this._reset();
   }
 
@@ -96,12 +101,47 @@ class IndexStore {
   changed() {
     this.rev++;
     clearTimeout(this._saveTimer);
-    this._saveTimer = setTimeout(() => this.saveNow(), 500);
+    // Routine saves are asynchronous: a large index written with writeFileSync blocked the main
+    // thread (and with it the WebDAV server that Explorer waits on) every 500 ms of activity.
+    this._saveTimer = setTimeout(() => { this._saveTimer = null; this.saveAsync(); }, 500);
     if (this.onChange) this.onChange();
   }
 
+  /**
+   * Writes the index without blocking on disk I/O. Writes are serialized (never overlap or
+   * reorder) and coalesced (at most one queued behind the running one, which snapshots the
+   * latest state when it starts). Atomic: temporary file + rename. Resolves when done; never rejects
+   * (the error is kept in lastSaveError).
+   */
+  saveAsync() {
+    if (this._saveQueued) return this._saveChain;
+    this._saveQueued = true;
+    this._saveChain = (this._saveChain || Promise.resolve()).then(async () => {
+      this._saveQueued = false;
+      const gen = this._saveGen || 0;
+      const tmp = `${this.file}.${process.pid}.${++this._saveSeq}.tmp`;
+      try {
+        const data = JSON.stringify(this.toJSON());
+        await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
+        await fs.promises.writeFile(tmp, data);
+        // A synchronous saveNow() ran meanwhile: its file is newer, don't overwrite it. The check
+        // and the (cheap, metadata-only) rename run in the same tick, so they cannot interleave.
+        if (gen !== (this._saveGen || 0)) { await fs.promises.rm(tmp, { force: true }); return; }
+        fs.renameSync(tmp, this.file);
+        this.lastSaveError = null;
+      } catch (e) {
+        this.lastSaveError = e;
+        fs.promises.rm(tmp, { force: true }).catch(() => {});
+      }
+    });
+    return this._saveChain;
+  }
+
+  /** Synchronous save (shutdown and initial load): persisted when it returns. */
   saveNow() {
     clearTimeout(this._saveTimer);
+    this._saveTimer = null;
+    this._saveGen = (this._saveGen || 0) + 1;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.toJSON()));
