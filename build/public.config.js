@@ -21,6 +21,9 @@ module.exports = {
     category: 'public.app-category.utilities',
     target: 'dmg',
     identity: null,
+    // Identical in both universal halves: per-arch prebuilds of ws helpers and the vendored
+    // rclone binaries, which are already named per architecture.
+    x64ArchFiles: '{**/*.node,**/rclone-x64,**/rclone-arm64}',
     artifactName: 'Tele2Drive-Public-macOS.${ext}',
   },
   linux: {
