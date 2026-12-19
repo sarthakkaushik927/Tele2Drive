@@ -5,6 +5,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { Engine } = require('./src/engine');
 const { validarChave } = require('./src/telegram');
+const { parseProxyLink } = require('./src/proxy');
 const { spawn } = require('child_process');
 const { winfspInstalled, mountPath, normalizeVolumeLabel, killStaleRclone } = require('./src/mount');
 const atualizacao = require('./src/atualizacao');
@@ -34,7 +35,7 @@ const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'w
 //  - se o DPAPI não estiver disponível, cifra com uma chave local (AES-256-GCM) em vez de texto puro;
 //  - se a decifragem falhar uma vez, o valor original é mantido no arquivo (o login não se perde);
 //  - cópia de segurança (config.json.bak) usada se o config.json corromper (ex.: queda de energia).
-const SECRET_KEYS = ['apiHash', 'session', 'chaveCifra'];
+const SECRET_KEYS = ['apiHash', 'session', 'chaveCifra', 'proxySecret']; // proxySecret: MTProto secret / SOCKS5 password
 const naoLidos = {}; // segredos que não consegui decifrar: preservados como estavam
 // Registro em arquivo (dados\registro.log) — ajuda a entender problemas sem precisar de console.
 const arqRegistro = path.join(dataDir, 'registro.log');
@@ -361,7 +362,14 @@ ipcMain.handle('reativarPasta', wrap((k) => engine.reativarPasta(k)));
 ipcMain.handle('esquecerPasta', wrap((k) => engine.esquecerPasta(k)));
 ipcMain.handle('sair', wrap(async () => { await engine.logout(); }));
 ipcMain.handle('abrirDados', wrap(() => shell.openPath(dataDir)));
-ipcMain.handle('validarChaveApi', wrap((id, hash) => validarChave(id, hash)));
+ipcMain.handle('validarChaveApi', wrap((id, hash) => validarChave(id, hash, engine._proxy())));
+// Proxy (#10/#11). The stored secret/password never goes to the renderer: 'proxy' returns
+// temSegredo instead, and an empty secret on save keeps the stored one (see Engine._validarProxy).
+ipcMain.handle('proxy', wrap(() => engine._proxyInfo()));
+ipcMain.handle('salvarProxy', wrap((cfg) => engine.setProxy(cfg)));
+ipcMain.handle('testarProxy', wrap((cfg) => engine.testarProxy(cfg)));
+// Only echoes back what the user pasted, to fill the form.
+ipcMain.handle('lerLinkProxy', wrap((link) => parseProxyLink(link)));
 ipcMain.handle('salvarChaveApi', wrap((id, hash) => engine.setApiKey(id, hash)));
 ipcMain.handle('limparChaveApi', wrap(() => engine.clearApiKey()));
 const LOGIN_ITEM = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] };

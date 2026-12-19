@@ -4,7 +4,8 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { IndexStore } = require('./index-store');
-const { TelegramStorage } = require('./telegram');
+const { TelegramStorage, validarChave } = require('./telegram');
+const { normalizeProxy, describeProxy } = require('./proxy');
 const { DriveServer } = require('./webdav');
 const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo, mountPath } = require('./mount');
 const { lerChaveEmbutida } = require('./chave-api');
@@ -137,6 +138,7 @@ class Engine {
       pastaCache: this._pastaCache(),
       cachePreviasMB: this._limitePrevias(),
       cifra: this._cifraInfo(),
+      proxy: this._proxyInfo(),
       freeLetters: this._letters || [],
       winfsp: winfspInstalled(),
       rclone: this.mounter.hasRclone(),
@@ -160,12 +162,97 @@ class Engine {
     return [...this.server.active.values()].filter((a) => a.type !== 'baixando' || (a.name !== mini && a.done >= 8 * 1024 * 1024));
   }
 
+  // ---------- Proxy (#10 MTProto, #11 SOCKS5) ----------
+  /**
+   * Proxy settings for TelegramStorage, or null. config.proxy holds the non-secret part
+   * ({type, host, port, username?}); the MTProto secret / SOCKS5 password is the top-level
+   * config.proxySecret, which main.js encrypts (SECRET_KEYS).
+   */
+  _proxy() {
+    const p = this.config.proxy;
+    if (!p || !p.type || p.type === 'none') return null;
+    const s = this.config.proxySecret || '';
+    return p.type === 'mtproto' ? { ...p, secret: s } : { ...p, password: s || undefined };
+  }
+
+  /** Renderer-safe view of the proxy settings: never includes the secret or password. */
+  _proxyInfo() {
+    const p = this.config.proxy || {};
+    const type = p.type === 'socks5' || p.type === 'mtproto' ? p.type : 'none';
+    let descricao = 'direct connection';
+    try { descricao = describeProxy(this._proxy()); } catch { descricao = 'invalid proxy settings'; }
+    return { type, host: p.host || '', port: p.port || '', username: p.username || '', temSegredo: !!this.config.proxySecret, descricao };
+  }
+
+  /**
+   * Validates cfg ({type, host, port, username?, password?, secret?}) into [settings, secret].
+   * The renderer never receives the stored secret, so an empty secret/password with the same
+   * proxy type means "keep the saved one". Throws EPROXY.
+   */
+  _validarProxy(cfg) {
+    const atual = this.config.proxy;
+    if (cfg && atual && cfg.type === atual.type && this.config.proxySecret) {
+      if (cfg.type === 'mtproto' && !cfg.secret) cfg = { ...cfg, secret: this.config.proxySecret };
+      if (cfg.type === 'socks5' && !cfg.password && cfg.username && cfg.username === atual.username) cfg = { ...cfg, password: this.config.proxySecret };
+    }
+    const type = cfg && (cfg.type === 'socks5' || cfg.type === 'mtproto') ? cfg.type : 'none';
+    if (cfg && cfg.type && cfg.type !== 'none' && type === 'none') normalizeProxy(cfg); // throws "Unknown proxy type"
+    if (type === 'none') return [{ type: 'none' }, ''];
+    const g = normalizeProxy({ ...cfg, type });
+    const settings = { type, host: g.ip, port: g.port };
+    if (type === 'socks5' && g.username) settings.username = g.username;
+    return [settings, type === 'mtproto' ? g.secret : (g.username ? g.password || '' : '')];
+  }
+
+  /**
+   * Saves the proxy and reconnects through it. Refused while uploads run: rebuilding the client
+   * would abort them. Returns { proxy, reconectado }.
+   */
+  async setProxy(cfg) {
+    const [settings, segredo] = this._validarProxy(cfg);
+    if (this._enviando()) throw new Error('Wait for the current uploads to finish before changing the proxy.');
+    this.config.proxy = settings;
+    if (segredo) this.config.proxySecret = segredo; else delete this.config.proxySecret;
+    this.saveConfig(this.config);
+    const descricao = describeProxy(this._proxy());
+    this.log('Telegram connection:', descricao);
+    let reconectado = false;
+    if (this.status === 'reconectando') {
+      if (this._acordar) this._acordar(); // the resume loop rebuilds the client with the new proxy
+    } else if (this.tg && this.config.session && !['desconectado', 'aguardando-qr', 'aguardando-codigo', 'aguardando-senha'].includes(this.status)) {
+      const antigo = this.tg;
+      this._newClient();                  // disconnects the old client, builds one with the new proxy
+      this.tg.peer = antigo.peer;         // channel already resolved by ensureChannel
+      if (this.server) this.server.storage = this.tg; // DriveServer captured the old client
+      try {
+        await comTempo(this.tg.connect(), 25000);
+        reconectado = true;
+      } catch (e) {
+        this.log(`Could not connect through the new proxy settings yet (${e.errorMessage || e.message}). Telegram keeps retrying.`);
+      }
+    }
+    this._emit();
+    return { proxy: descricao, reconectado };
+  }
+
+  /** Checks proxy settings without saving: connects through them and asks Telegram for a login token. */
+  async testarProxy(cfg) {
+    const k = this._api();
+    if (!k) throw new Error('App key not configured.');
+    const [settings, segredo] = this._validarProxy(cfg);
+    const proxy = settings.type === 'none' ? null : (settings.type === 'mtproto' ? { ...settings, secret: segredo } : { ...settings, password: segredo || undefined });
+    await validarChave(k.apiId, k.apiHash, proxy);
+    return true;
+  }
+
   _newClient(session) {
     if (this.tg) this.tg.disconnect();
     const k = this._api();
     if (!k) throw new Error('App key not configured.');
     const lim = this._limitePrevias();
-    this.tg = new TelegramStorage({ apiId: k.apiId, apiHash: k.apiHash, session: session === undefined ? this.config.session : session, log: this.log, cacheDir: lim > 0 ? path.join(this._pastaCache(), 'previas') : null });
+    // Every client (QR/phone login, resume/reconnect, proxy change) goes through here, so all of
+    // them, and the upload connections they create, use the configured proxy.
+    this.tg = new TelegramStorage({ apiId: k.apiId, apiHash: k.apiHash, session: session === undefined ? this.config.session : session, log: this.log, cacheDir: lim > 0 ? path.join(this._pastaCache(), 'previas') : null, proxy: this._proxy() });
     if (this.tg.previas) this.tg.previas.limite = lim * 1024 * 1024;
     this._carregarChave();
   }
