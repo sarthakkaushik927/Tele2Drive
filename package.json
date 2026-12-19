@@ -18,7 +18,7 @@
     "start": "corepack pnpm build:app && electron .",
     "lint": "oxlint src main.js preload.js renderer build test",
     "test:offline": "corepack pnpm build:node && tsx test/test-envio-cifra.ts && tsx test/test-sync.ts && tsx test/test-pastas.ts && tsx test/test-login-cache.ts && tsx test/test-icones.ts --offline && tsx test/test-parent-folder.ts && tsx test/test-atualizacao.ts && tsx test/test-update-install.ts && tsx test/test-large-upload.ts && tsx test/test-upload-pipeline.ts && tsx test/test-encerrar.ts && tsx test/test-main-thread.ts && tsx test/test-fuse.ts && tsx test/test-cache-cifra.ts && tsx test/test-proxy.ts && tsx test/test-proxy-engine.ts",
-    "test:ci": "corepack pnpm lint && corepack pnpm typecheck && corepack pnpm test:offline && tsx test/test-drive.ts --http-only && node build/check-wiring.js",
+    "test:ci": "corepack pnpm lint && corepack pnpm typecheck && corepack pnpm test:offline && node build/verify-update-backup.js && tsx test/test-drive.ts --http-only && node build/check-wiring.js",
     "test": "corepack pnpm test:offline && tsx test/test-icones.ts && tsx test/test-drive.ts",
     "test:ui": "corepack pnpm build:app && node build/verify-login-flow.js && node build/verify-update-banner.js && node build/verify-renderer.js",
     "dist": "corepack pnpm dist:personal && corepack pnpm dist:public",

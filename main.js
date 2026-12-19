@@ -579,8 +579,9 @@ async function limparAtualizacao() {
     const dir = path.join(updateRoot, pending.build);
     if (pending.build === ciBuild && (!pending.appImage || pending.appImage === process.env.APPIMAGE)) {
       if (pending.appImage) await fs.promises.rm(pending.appImage + '.previous-' + pending.build, { force: true });
-      // NSIS can still have the installer open when it starts the replacement app.
-      await fs.promises.rm(dir, { force: true, recursive: true, maxRetries: 10, retryDelay: 500 });
+      // NSIS can still have the installer open when it starts the replacement app. original-fs: the
+      // recovery copy holds resources\app.asar, which Electron's fs would open as an archive.
+      await require('original-fs').promises.rm(dir, { force: true, recursive: true, maxRetries: 10, retryDelay: 500 });
       delete config.updatePending;
       saveConfig(config);
     } else if (atualizacao.comparar(ciBuild, pending.build) < 0) {

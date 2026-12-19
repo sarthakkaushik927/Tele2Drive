@@ -6,6 +6,7 @@ import https from 'node:https';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { chmod, copyFile, cp, link, lstat, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Readable, Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -210,7 +211,20 @@ export async function substituirAppImage(file: string, installed: string, backup
   }
 }
 
-export async function guardarInstalacaoWindows(installed: string, recovery: string, copy = cp) {
+/**
+ * fs.cp that copies *.asar files as plain files. Inside Electron, fs treats every .asar as a folder,
+ * so a recursive copy of the install folder fails on resources\app.asar with "Invalid package".
+ * Electron's original-fs is the unpatched fs; plain Node has no asar handling and keeps node's cp.
+ */
+export function cpSemAsar(): typeof cp {
+  try {
+    return (createRequire(__filename)('original-fs') as typeof import('node:fs')).promises.cp;
+  } catch {
+    return cp;
+  }
+}
+
+export async function guardarInstalacaoWindows(installed: string, recovery: string, copy = cpSemAsar()) {
   const temp = await mkdtemp(path.join(path.dirname(recovery), '.previous-'));
   const staged = path.join(temp, 'app');
   try {

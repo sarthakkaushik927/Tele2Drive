@@ -1,6 +1,7 @@
 ### TeleDrive
 
 - Tele2Drive is now TeleDrive. Your existing sign-in, settings and upload cache are carried forward.
+- Fixed in-app updates on Windows failing with "Invalid package" while saving the recovery copy. Builds 0.11.2 and 0.11.3 build 10 need this one installed manually once.
 - New TeleDrive logo for the app, installer and taskbar.
 - Transfers now read Uploading and Downloading.
 - Switch between light, dark and system appearance from the top bar. Each theme uses a simple three-color palette.
