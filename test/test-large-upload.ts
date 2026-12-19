@@ -25,7 +25,7 @@ executar('large upload', async () => {
   assert.notEqual(cacheRemoteName('123', '456'), cacheRemoteName('123', '457'));
   assert.throws(() => cacheRemoteName(undefined, '456'), /verified Telegram user/);
   assert.equal(normalizeVolumeLabel('  My archive  '), 'My archive');
-  assert.equal(normalizeVolumeLabel(''), 'Tele2Drive');
+  assert.equal(normalizeVolumeLabel(''), 'TeleDrive');
   assert.throws(() => normalizeVolumeLabel('\\\\server\\share'), /reserved characters/);
   assert.throws(() => normalizeVolumeLabel('x'.repeat(33)), /32 characters/);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tele2drive-large-'));

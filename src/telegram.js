@@ -14,7 +14,8 @@ const { normalizeProxy } = require('./proxy');
 const os = require('os');
 const crypto = require('crypto');
 
-const CHANNEL_TITLE = 'Tele2Drive';
+const CHANNEL_TITLE = 'TeleDrive';
+const LEGACY_CHANNEL_TITLE = 'Tele2Drive';
 const CHANNEL_MARK = '#teledisco-v1';
 const INDEX_FILE_NAME = 'teledisco-indice.json';
 const CHUNK = 1024 * 1024; // 1 MiB por requisição (máximo do upload.GetFile)
@@ -53,7 +54,7 @@ function proxyGramJS(proxy) {
 }
 
 function opcoesCliente(extra, proxy) {
-  const o = { deviceModel: 'Tele2Drive', appVersion: APP_VERSION, systemVersion: sistemaOperacional(), ...extra };
+  const o = { deviceModel: 'TeleDrive', appVersion: APP_VERSION, systemVersion: sistemaOperacional(), ...extra };
   const p = proxyGramJS(proxy);
   // The upload pool (_senderEnvio) builds its connections from client._connection/_proxy, so a
   // proxy given here also covers every dedicated upload connection.
@@ -320,7 +321,7 @@ class TelegramStorage {
     // procura nos diálogos um canal criado pelo app
     for await (const d of this.client.iterDialogs({ limit: 500 })) {
       const ent = d.entity;
-      if (ent instanceof Api.Channel && ent.creator && ent.title === CHANNEL_TITLE) {
+      if (ent instanceof Api.Channel && ent.creator && [CHANNEL_TITLE, LEGACY_CHANNEL_TITLE].includes(ent.title)) {
         try {
           const full = await this.client.invoke(new Api.channels.GetFullChannel({ channel: ent }));
           if ((full.fullChat.about || '').includes(CHANNEL_MARK)) {
@@ -332,7 +333,7 @@ class TelegramStorage {
     }
     const res = await this.client.invoke(new Api.channels.CreateChannel({
       title: CHANNEL_TITLE,
-      about: `Tele2Drive storage. Do not delete the messages here. ${CHANNEL_MARK}`,
+      about: `TeleDrive storage. Do not delete the messages here. ${CHANNEL_MARK}`,
       broadcast: true,
     }));
     const ch = res.chats.find((c) => c instanceof Api.Channel);
@@ -525,7 +526,7 @@ class TelegramStorage {
   async criarCanal(titulo) {
     const res = await this.client.invoke(new Api.channels.CreateChannel({
       title: String(titulo).slice(0, 128),
-      about: 'Tele2Drive folder. Whatever you send here shows up in the folder on your computer. #teledisco-pasta',
+      about: 'TeleDrive folder. Whatever you send here shows up in the folder on your computer. #teledisco-pasta',
       broadcast: true,
     }));
     const ch = res.chats.find((c) => c instanceof Api.Channel);

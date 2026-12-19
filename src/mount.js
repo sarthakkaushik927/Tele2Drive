@@ -19,7 +19,7 @@ function cacheRemoteName(userId, channelId) {
 }
 
 function normalizeVolumeLabel(value) {
-  const label = String(value ?? '').trim() || 'Tele2Drive';
+  const label = String(value ?? '').trim() || 'TeleDrive';
   if (label.length > 32 || /[\x00-\x1f\x7f\\/:*?"<>|]/.test(label)) {
     throw new Error('Drive label must be at most 32 characters and cannot contain filesystem separators or reserved characters.');
   }
@@ -324,7 +324,7 @@ class Mounter {
       '--transfers=2',
       `--cache-dir=${this.cacheDir}`,
       ...(isWindows || process.platform === 'darwin' ? [`--volname=${label}`] : []),
-      ...(isWindows ? ['-o', 'FileSystemName=Tele2Drive'] : []),
+      ...(isWindows ? ['-o', 'FileSystemName=TeleDrive'] : []),
       '--log-level=NOTICE',
       '--no-checksum',
       `--config=${configPath}`,

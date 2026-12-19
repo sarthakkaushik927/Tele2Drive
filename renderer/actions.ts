@@ -28,14 +28,24 @@ export async function salvarChaveApi(idBruto: string, hashBruto: string, primeir
   return true;
 }
 
-// --- newer version banner --------------------------------------------------------------------
 // A background check only announces the release. An explicit check also downloads it.
-export async function checarAtualizacao(forcar = false) {
-  const r = await chamar('verificarAtualizacao', [forcar]);
-  if (!r || r === true) {
+export async function checarAtualizacao(forcar = false, aoFalhar?: (error: string) => void) {
+  const resultado = await api.verificarAtualizacao(forcar);
+  if (!resultado.ok) {
+    if (forcar) {
+      mudar({ atualizacao: null });
+      aoFalhar?.(resultado.error);
+    }
+    return;
+  }
+  const r = resultado.data;
+  if (!r) {
     if (forcar) mudar({ atualizacao: null });
     return;
   }
-  mudar({ atualizacao: r.disponivel && r.versao ? { versao: r.versao, atual: r.atual || '', pronto: r.pronto } : null }, true);
-  if (forcar && !r.disponivel) toast(`You are on the latest version (v${r.atual}).`);
+  mudar({
+    versaoInstalada: r.atual || '',
+    atualizacao: r.disponivel && r.versao ? { versao: r.versao, atual: r.atual || '', pronto: r.pronto } : null,
+  }, true);
+  return r;
 }

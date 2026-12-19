@@ -9,7 +9,8 @@ app.whenReady().then(() => {
     height: 800,
     webPreferences: {
       preload: path.join(__dirname, 'stub-preload.js'), contextIsolation: true,
-      additionalArguments: ['--update-probe'],
+      backgroundThrottling: false,
+      additionalArguments: process.argv.includes('--update-probe') ? ['--update-probe'] : [],
     },
   });
   return win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));

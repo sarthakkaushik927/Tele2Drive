@@ -1,4 +1,4 @@
-/* Keep the existing desktop theme and use Tailwind utilities without a global reset. */
+/* The desktop theme owns the palette and controls. Load Tailwind utilities without a reset. */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);

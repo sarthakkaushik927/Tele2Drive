@@ -124,7 +124,7 @@ class DriveServer {
     const isDir = node.type === 'dir';
     const mtime = new Date(node.mtime || Date.now()).toUTCString();
     const ctime = new Date(node.ctime || node.mtime || Date.now()).toISOString();
-    const name = node.path === '/' ? 'Tele2Drive' : baseOf(node.path);
+    const name = node.path === '/' ? 'TeleDrive' : baseOf(node.path);
     let props = `<D:displayname>${esc(name)}</D:displayname><D:getlastmodified>${mtime}</D:getlastmodified><D:creationdate>${ctime}</D:creationdate>`;
     if (isDir) {
       props += '<D:resourcetype><D:collection/></D:resourcetype>';
@@ -289,7 +289,7 @@ class DriveServer {
       const finalizar = async (e) => {
         const i = abertos.get(e);
         try {
-          const caption = chave ? '🔒 Tele2Drive (encrypted file)' : `📁 ${p}${nPartes > 1 || (nPartes === null && i > 0) ? ` (part ${i + 1}${nPartes ? '/' + nPartes : ''})` : ''}`;
+          const caption = chave ? '🔒 TeleDrive (encrypted file)' : `📁 ${p}${nPartes > 1 || (nPartes === null && i > 0) ? ` (part ${i + 1}${nPartes ? '/' + nPartes : ''})` : ''}`;
           const r = await e.concluir(caption);
           const x = ref ? { msgId: r.msgId, size: r.size, chat: ref, dono: true } : { msgId: r.msgId, size: r.size };
           if (r.cx) x.cx = r.cx;

@@ -534,7 +534,7 @@ class Engine {
     const ch = await comTempo(this.tg.ensureChannel(this.config.channel), 60000);
     if (ch.created) this.log('Private channel created:', ch.title);
     else this.log('Using channel:', ch.title || this.config.channel?.title);
-    this.config.channel = { id: ch.id, hash: ch.hash, title: ch.title || this.config.channel?.title || 'Tele2Drive' };
+    this.config.channel = { id: ch.id, hash: ch.hash, title: ch.title || this.config.channel?.title || 'TeleDrive' };
     this.saveConfig(this.config);
     await this._loadIndex(ch.created);
     this._carregarChave();
@@ -806,7 +806,7 @@ class Engine {
       const pref = this.config.letter || 'T';
       if (!livres.includes(pref) && livres.length) { this.config.letter = livres.includes('T') ? 'T' : livres[livres.length - 1]; this.saveConfig(this.config); }
     }
-    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: this.config.volumeLabel || 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache', userId: this.user?.id, channelId: this.config.channel?.id, cifrado: this._cacheProtegido() });
+    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: this.config.volumeLabel || 'TeleDrive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache', userId: this.user?.id, channelId: this.config.channel?.id, cifrado: this._cacheProtegido() });
     this.status = 'montado';
     this._limparDisco(r.mode === 'rclone');
     this.log(`Drive ${mountPath(r.letter)} mounted (${r.mode === 'rclone' ? 'full mode' : 'native mode'}).`);

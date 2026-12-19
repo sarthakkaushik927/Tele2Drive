@@ -5,7 +5,7 @@ import { aplicarEstado, chamar, ler, mudar, mudarUi, pedirQrDeNovo, recarregarEs
 import { cx, focarDepois, normalizaTelefone, useAcao } from '../util';
 import { ConexaoLogin } from './ProxyCard';
 
-const BETA = <div className="aviso beta">⚠️ <b>Beta version.</b> Tele2Drive is still being tested: only use it with files you have a copy of somewhere else. Don't put your only personal or important files here for now.</div>;
+const BETA = <div className="aviso beta">⚠️ <b>Beta version.</b> TeleDrive is still being tested: only use it with files you have a copy of somewhere else. Don't put your only personal or important files here for now.</div>;
 export { BETA };
 
 /** Credential inputs stay uncontrolled: their values never go into the store or a re-render. */
@@ -32,7 +32,7 @@ function CartaoChave({ visivel, editando }: { visivel: boolean; editando: boolea
   return (
     <div className={cx('cartao', !visivel && 'oculto')} id="passoChave">
       <h2>Telegram app key</h2>
-      <p className="dica">Tele2Drive talks to Telegram with an app key registered at <b>my.telegram.org</b> → API development tools. Create one (free), then paste the two values here. They are stored on this computer only.</p>
+      <p className="dica">TeleDrive talks to Telegram with an app key registered at <b>my.telegram.org</b> → API development tools. Create one (free), then paste the two values here. They are stored on this computer only.</p>
       <div className="linha">
         <label>api_id<input id="apiIdLogin" ref={idRef} inputMode="numeric" placeholder="1234567" autoComplete="off" /></label>
         <label>api_hash<input id="apiHashLogin" ref={hashRef} type="password" placeholder="32 hex characters" autoComplete="off" /></label>
@@ -141,7 +141,7 @@ export const LoginPanel = memo(function LoginPanel({ visivel }: { visivel: boole
   return (
     <section id="telaLogin" className={cx('tela', semChave && 'modo-chave', !visivel && 'oculto')}>
       <h1>Sign in to <span className="neon">Telegram</span></h1>
-      <p className="sub">After signing in everything is automatic: the private channel <b>Tele2Drive</b> is created in your account and the drive is mounted.</p>
+      <p className="sub">After signing in, TeleDrive reconnects to your existing storage channel or creates one, then mounts the drive.</p>
       {BETA}
       <p className={cx('erro-inline', !semChave && 'oculto')} id="semChave">This copy has no Telegram app key yet. Enter your own api_id and api_hash below to be able to sign in.</p>
       <CartaoChave visivel={formChave} editando={v.editando} />

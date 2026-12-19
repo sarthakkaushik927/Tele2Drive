@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, nativeTheme, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -151,8 +151,8 @@ function mostrarJanela() { if (!win || win.isDestroyed()) return; win.show(); if
 function createWindow() {
   win = new BrowserWindow({
     width: 1040, height: 700, minWidth: 760, minHeight: 540,
-    backgroundColor: '#070b12',
-    title: 'Tele2Drive',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#161616' : '#ffffff',
+    title: 'TeleDrive',
     icon: iconPath,
     autoHideMenuBar: true,
     show: !process.argv.includes('--oculto'),
@@ -181,7 +181,7 @@ function createWindow() {
     e.preventDefault();
     win.hide();
     if (isWindows && !config.trayHintShown && tray) {
-      tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
+      tray.displayBalloon({ title: 'TeleDrive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
       config.trayHintShown = true; saveConfig(config);
     }
   });
@@ -196,9 +196,9 @@ function updateTray(state) {
   const chave = JSON.stringify([m ? m.letter : null, state && state.status]);
   if (chave === trayChave) return;
   trayChave = chave;
-  tray.setToolTip(m ? `Tele2Drive — ${mountPath(m.letter)} mounted` : 'Tele2Drive');
+  tray.setToolTip(m ? `TeleDrive — ${mountPath(m.letter)} mounted` : 'TeleDrive');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open Tele2Drive', click: () => mostrarJanela() },
+    { label: 'Open TeleDrive', click: () => mostrarJanela() },
     m ? { label: 'Open drive', click: () => shell.openPath(mountPath(m.letter)) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
@@ -240,7 +240,7 @@ async function doMount(letter) {
 }
 
 // Upper bound for the whole quit sequence. Past it the app exits anyway (rclone is force-killed
-// first), so a hung network call can never leave an unkillable Tele2Drive behind.
+// first), so a hung network call can never leave an unkillable TeleDrive behind.
 const PRAZO_SAIDA_MS = 20000;
 let perguntandoSaida = null;
 let saindo = null;
@@ -280,7 +280,7 @@ async function quitApp(beforeExit) {
       catch (error) {
         await dialog.showMessageBox(win, {
           type: 'error', title: 'Update could not be installed', message: error.message,
-          detail: 'Reopen Tele2Drive to retry. For permission or layout errors, install the verified download manually after quitting.',
+          detail: 'Reopen TeleDrive to retry. For permission or layout errors, install the verified download manually after quitting.',
           buttons: ['Close'],
         });
       }
@@ -393,7 +393,7 @@ ipcMain.handle('opcoes', wrap(() => ({
   autoStart: process.platform !== 'linux' && app.getLoginItemSettings(LOGIN_ITEM).openAtLogin,
   platform: process.platform,
   cacheSizeGB: config.cacheSizeGB || 10,
-  volumeLabel: config.volumeLabel || 'Tele2Drive',
+  volumeLabel: config.volumeLabel || 'TeleDrive',
   modoEnvio: config.modoEnvio === 'cache' ? 'cache' : 'direto',
   cachePreviasMB: engine._limitePrevias(),
   pastaCache: engine._pastaCache(),
@@ -401,8 +401,8 @@ ipcMain.handle('opcoes', wrap(() => ({
   portable: !!portableDir,
 })));
 ipcMain.handle('salvarOpcoes', wrap(async (o) => {
-  const volumeLabel = 'volumeLabel' in o ? normalizeVolumeLabel(o.volumeLabel) : (config.volumeLabel || 'Tele2Drive');
-  const labelChanged = volumeLabel !== (config.volumeLabel || 'Tele2Drive');
+  const volumeLabel = 'volumeLabel' in o ? normalizeVolumeLabel(o.volumeLabel) : (config.volumeLabel || 'TeleDrive');
+  const labelChanged = volumeLabel !== (config.volumeLabel || 'TeleDrive');
   config.volumeLabel = volumeLabel;
   if ('autoMount' in o) config.autoMount = !!o.autoMount;
   if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
@@ -421,10 +421,10 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   return true;
 }));
 ipcMain.handle('escolherPastaCache', wrap(async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Tele2Drive cache folder', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
+  const r = await dialog.showOpenDialog(win, { title: 'TeleDrive cache folder', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
   if (r.canceled || !r.filePaths[0]) return null;
   const p = r.filePaths[0];
-  if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('The cache cannot live inside the Tele2Drive drive itself.');
+  if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('The cache cannot live inside the TeleDrive drive itself.');
   return path.join(p, 'Tele2Drive-cache');
 }));
 ipcMain.handle('cifraLigar', wrap((senha) => engine.ligarCifra(senha)));
@@ -442,7 +442,7 @@ let readyUpdate;
 ipcMain.handle('verificarAtualizacao', wrap(async (forcar) => {
   const atual = ciBuild || app.getVersion();
   if (!app.isPackaged || VARIANTE !== 'public') {
-    if (forcar) throw new Error('In-app updates require an installed Tele2Drive Public package.');
+    if (forcar) throw new Error('In-app updates require an installed TeleDrive Public package.');
     return { disponivel: false, atual };
   }
   if (updateTask) {
@@ -492,9 +492,7 @@ ipcMain.handle('ignorarAtualizacao', wrap(async (versao) => {
 }));
 
 ipcMain.handle('abrirAtualizacao', wrap(async () => {
-  const url = (config.atualizacao && config.atualizacao.url) || '';
-  if (!url.startsWith(`https://github.com/${atualizacao.REPO}/releases/`)) throw new Error('No release page to open yet.');
-  await shell.openExternal(url);
+  await shell.openExternal(`https://github.com/${atualizacao.REPO}/releases/latest`);
   return true;
 }));
 
@@ -510,7 +508,7 @@ async function instalarAtualizacao({ asset, dir, file, build }) {
   if (process.platform === 'darwin') {
     const answer = await dialog.showMessageBox(win, {
       title: 'Install Update',
-      message: 'Replace Tele2Drive Public in Finder',
+      message: 'Replace TeleDrive Public in Finder',
       detail: 'Wait for uploads to finish and choose Quit from the tray. Open the verified disk image, keep a copy of your existing app, then drag the new app into Applications (or your current installation folder). Use Finder to authorize the copy if required. Eject the disk image and launch the copied app. This build is unsigned and unnotarized, so Gatekeeper may block it.',
       buttons: ['Open Disk Image', 'Cancel'], cancelId: 1,
     });
@@ -524,7 +522,7 @@ async function instalarAtualizacao({ asset, dir, file, build }) {
 
   if (isWindows) {
     const installed = path.dirname(process.execPath);
-    const uninstaller = path.join(installed, 'Uninstall Tele2Drive Public.exe');
+    const uninstaller = path.join(installed, 'Uninstall TeleDrive Public.exe');
     const inside = (parent, child) => {
       const relative = path.relative(parent, child);
       return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
@@ -533,7 +531,7 @@ async function instalarAtualizacao({ asset, dir, file, build }) {
       || inside(updateRoot, installed)
       || !fs.existsSync(uninstaller)) {
       shell.showItemInFolder(file);
-      throw new Error('This Windows layout cannot be replaced in-app. The verified installer is selected in Explorer. Quit Tele2Drive before running it manually.');
+      throw new Error('This Windows layout cannot be replaced in-app. The verified installer is selected in Explorer. Quit TeleDrive before running it manually.');
     }
     return quitApp(async () => {
       const backup = path.join(dir, 'previous');
@@ -549,7 +547,7 @@ async function instalarAtualizacao({ asset, dir, file, build }) {
 
   if (!appImage || !path.isAbsolute(appImage) || !appImage.toLowerCase().endsWith('.appimage')) {
     shell.showItemInFolder(file);
-    throw new Error('This Linux layout cannot be replaced in-app. Quit Tele2Drive and install the verified AppImage manually in a writable directory.');
+    throw new Error('This Linux layout cannot be replaced in-app. Quit TeleDrive and install the verified AppImage manually in a writable directory.');
   }
   return quitApp(async () => {
     const backup = appImage + '.previous-' + build;
@@ -562,7 +560,7 @@ async function instalarAtualizacao({ asset, dir, file, build }) {
     }
     await dialog.showMessageBox(win, {
       title: 'Update ready',
-      message: 'Open Tele2Drive again from the same AppImage.',
+      message: 'Open TeleDrive again from the same AppImage.',
       detail: `If the new build fails to open, restore the previous AppImage from ${backup}.`,
     });
   });
@@ -572,7 +570,7 @@ async function concluirAtualizacao(existing) {
   if (VARIANTE !== 'public' || !ciBuild || (process.platform === 'darwin' && /\/Volumes\/|\/AppTranslocation\//.test(app.getAppPath()))) return;
   void limparAtualizacao().catch((error) => registrar('Update cleanup: ' + error.message));
   await atualizacao.mostrarNotas(ciBuild, path.join(dataDir, 'last-build'), path.join(__dirname, 'RELEASE_NOTES.md'), existing,
-    (detail) => dialog.showMessageBox(win, { title: 'What’s New', message: `What’s New in Tele2Drive ${ciBuild}`, detail, buttons: ['Close'] }));
+    (detail) => dialog.showMessageBox(win, { title: 'What’s New', message: `What’s New in TeleDrive ${ciBuild}`, detail, buttons: ['Close'] }));
 }
 
 async function limparAtualizacao() {
@@ -589,7 +587,7 @@ async function limparAtualizacao() {
       const recovery = pending.appImage ? pending.appImage + '.previous-' + pending.build : dir;
       await dialog.showMessageBox(win, {
         title: 'Update incomplete',
-        message: 'Tele2Drive is still running the previous build.',
+        message: 'TeleDrive is still running the previous build.',
         detail: `Check for updates to retry. If replacement failed, look for the installer and recovery copy at ${recovery}.`,
       });
     }

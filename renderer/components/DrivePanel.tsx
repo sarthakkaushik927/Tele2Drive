@@ -68,12 +68,10 @@ export const DrivePanel = memo(function DrivePanel({ visivel }: { visivel: boole
     <section id="telaUnidade" className={cx('tela', !visivel && 'oculto')}>
       {BETA}
       <div className={cx('disco', montado && 'montado')} id="disco">
-        <div className="disco-icone"><img src="../assets/icon.png" alt="" /></div>
+        <div className="disco-icone" aria-hidden="true">{v.windows ? `${montado ? v.letraMontada : letra}:` : '/'}</div>
         <div className="disco-info">
-          <h1 id="discoTitulo">{montado && v.windows ? `Tele2Drive (${v.letraMontada}:)` : 'Tele2Drive'}</h1>
+          <h1 id="discoTitulo">{montado && v.windows ? `TeleDrive (${v.letraMontada}:)` : 'TeleDrive'}</h1>
           <p id="discoSub" className="sub">{montado ? `Mounted — ${v.caminho || 'open your file manager'}` : (v.logado ? 'Ready to mount' : 'Disconnected')}</p>
-          <div className="barra"><i style={{ width: '2%' }}></i></div>
-          <small id="discoUso">{`${fmt(v.bytes)} used · unlimited space`}</small>
         </div>
         <div className="disco-acoes">
           <label className={cx('letra', !v.windows && 'oculto')}>Letter
@@ -99,7 +97,7 @@ export const DrivePanel = memo(function DrivePanel({ visivel }: { visivel: boole
         <Transferencias visivel={visivel} />
       </div>
       <div className={cx('aviso', (!v.windows || v.winfsp) && 'oculto')} id="avisoWinfsp">
-        <span>The <b>WinFsp</b> component is missing: without it the drive only accepts files up to 50 MB. It ships with Tele2Drive, just install it (Windows will ask for permission).</span>
+        <span>The <b>WinFsp</b> component is missing: without it the drive only accepts files up to 50 MB. It ships with TeleDrive, just install it (Windows will ask for permission).</span>
         <button className="prim" id="btWinfsp" disabled={instalando} onClick={aoInstalar}>Install WinFsp</button>
       </div>
     </section>

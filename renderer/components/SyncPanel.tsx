@@ -135,7 +135,7 @@ export const SyncPanel = memo(function SyncPanel({ visivel }: { visivel: boolean
       <p className="sub">Brings into the drive the files you already have on Telegram, organized into folders. Nothing is re-uploaded and no extra space is used.</p>
       <div className="cartao">
         <h2>How it looks in the drive</h2>
-        <p className="dica caminho">Tele2Drive\Telegram\<b>Chat name</b>\Photos · Videos · Music · Documents · Programs · Archives · Other</p>
+        <p className="dica caminho">TeleDrive\Telegram\<b>Chat name</b>\Photos · Videos · Music · Documents · Programs · Archives · Other</p>
         <p className="dica">Deleting a file from that folder only removes it from the drive: the original message stays on Telegram. Stickers, GIFs, voice notes and round videos are left out.</p>
         <div className="sync-status" id="syncStatus">{status}</div>
         <div className={cx('barra', !sy.rodando && 'oculto')} id="syncBarra"><i className="anda"></i></div>
@@ -183,7 +183,7 @@ export const SyncPanel = memo(function SyncPanel({ visivel }: { visivel: boolean
       </div>
       <div className="cartao">
         <h2>Other computers</h2>
-        <p className="dica">Install Tele2Drive on the other computer and sign in with the <b>same account</b>. The drive shows up the same, with the same folders and files. What you change on one computer shows up on the other in about 1 minute.</p>
+        <p className="dica">Install TeleDrive on the other computer and sign in with the <b>same account</b>. The drive shows up the same, with the same folders and files. What you change on one computer shows up on the other in about 1 minute.</p>
         <div className="acoes"><button className="sec" id="btBuscar" disabled={buscando} onClick={aoBuscar}>Check for changes now</button></div>
       </div>
     </section>

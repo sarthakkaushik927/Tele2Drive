@@ -25,9 +25,11 @@ All three shards must succeed before publishing. The publication job checks that
 
 Update `RELEASE_NOTES.md` with the user-facing changes and migration instructions for each release. Keep it under 8 KiB. The app uses the bundled copy for the first launch after an update even offline. The packaged run number and attempt distinguish builds with the same base version. First-time installations establish the baseline.
 
-Public builds check the standalone project. An explicit **Check for updates** downloads and verifies the package before enabling **Install Update**. Windows launches assisted NSIS setup after keeping a recovery copy. Linux atomically replaces a writable AppImage and keeps the old image until the replacement launches. macOS uses an unsigned, unnotarized DMG and a manual Finder replacement with a user-kept backup. See the [README update steps](../README.md#update-tele2drive).
+Public builds check the standalone project. In the **Updates** screen, **Check for updates** downloads and verifies the package before enabling **Install Update**. Windows launches assisted NSIS setup after keeping a recovery copy. Linux atomically replaces a writable AppImage and keeps the old image until the replacement launches. macOS uses an unsigned, unnotarized DMG and a manual Finder replacement with a user-kept backup. See the [README update steps](../README.md#update-tele2drive).
 
 The inspected Tele2Drive Public 0.11.1 EXE checks the parent repository, `dimzfrantic/Tele2Drive`. Install a package from the standalone Tele2Drive repository once to switch its release checks.
+
+TeleDrive keeps the standalone `sarthakkaushik927/Tele2Drive` URL and the three existing release asset filenames for installed 0.11.2 builds. The Electron package name and platform app IDs stay stable to preserve profiles and installer upgrades.
 
 ## Local commands
 

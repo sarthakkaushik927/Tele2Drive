@@ -1,14 +1,7 @@
 // Loads the real renderer in a hidden window and checks the login flow states.
 // Run: node_modules/electron/dist/electron.exe build/verify-login-flow.js
 'use strict';
-const path = require('path');
-const { app, BrowserWindow } = require('electron');
-
-app.disableHardwareAcceleration();
-// Hidden probe window with local files only; some CI and agent sandboxes cannot start Chromium's own sandbox.
-app.commandLine.appendSwitch('no-sandbox');
-const timeout = setTimeout(() => { console.error('UI probe timed out'); app.exit(1); }, 45000);
-timeout.unref();
+const { withAppPage } = require('./electron-ui');
 
 const PROBE = `(async () => {
   const { render } = await import('./bundle.js');
@@ -91,30 +84,14 @@ const PROBE = `(async () => {
   return out;
 })().catch((e) => ({ erro: String((e && e.stack) || e) }))`;
 
-app.whenReady().then(async () => {
-  const win = new BrowserWindow({
-    show: false,
-    width: 1100,
-    height: 800,
-    webPreferences: { preload: path.join(__dirname, 'stub-preload.js'), contextIsolation: true, nodeIntegration: false },
-  });
-  win.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning') console.log('[page]', e.message); });
-  await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  let out;
-  try {
-    out = await win.webContents.executeJavaScript(PROBE, true);
-  } catch (e) {
-    console.log('PROBE FAILED:', e.message);
-    app.exit(1);
-    return;
-  }
-  if (out && out.erro) { console.log('PROBE FAILED:', out.erro); app.exit(1); return; }
-
+withAppPage(async (page) => {
+  const out = await page.evaluate(PROBE);
+  if (out?.erro) throw new Error(out.erro);
   const esperado = {
     publicFirstRun: { navHidden: true, setupMode: true, keyForm: true, qrHidden: true, tabsHidden: true, changeKeyHidden: true, loginScreen: true },
     publicWithKey: { navHidden: true, setupMode: false, keyFormHidden: true, qr: true, tabs: true, changeKey: true },
     personalFirstRun: { navHidden: true, qr: true, changeKeyHidden: true, setupMode: false },
-    signedIn: { nav: true, navButtons: ['Drive', 'Sync', 'Options', 'Log'], driveScreen: true, setupMode: false },
+    signedIn: { nav: true, navButtons: ['Drive', 'Sync', 'Options', 'Log', 'Updates'], driveScreen: true, setupMode: false },
     changeKey: { keyForm: true, qrHidden: true, cancelVisible: true, changeKeyHidden: true },
     badKey: { erroVisivel: true, erroMencionaApiId: true, formMasih: true, qrHidden: true, campoPreservado: true },
   };
@@ -129,5 +106,5 @@ app.whenReady().then(async () => {
   }
   if (!falhas) console.log('ALL OK: login flow states behave as specified');
   else console.log(`${falhas} check(s) failed`);
-  app.exit(falhas ? 1 : 0);
-}).catch((e) => { console.error('Could not load UI probe:', e.message); app.exit(1); });
+  if (falhas) throw new Error('Electron test assertions failed');
+}).catch((error) => { console.error(error); process.exitCode = 1; });

@@ -7,7 +7,7 @@ import { useRef, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { api, chamar as chamarIpc, type Estado } from './api';
 
-export type Tela = 'unidade' | 'sync' | 'opcoes' | 'registro';
+export type Tela = 'unidade' | 'sync' | 'opcoes' | 'registro' | 'atualizacoes';
 export type Aba = 'qr' | 'tel';
 export interface Aviso { msg: string; erro: boolean; visivel: boolean }
 export interface Atualizacao { versao: string; atual: string; pronto?: boolean; percent?: number }
@@ -18,8 +18,9 @@ export interface Loja {
   aba: Aba;
   /** Public build: the user asked to change the key from the login screen. */
   editandoChave: boolean;
-  /** The "newer version" banner, or null when hidden. */
+  /** A newer build and its download state. */
   atualizacao: Atualizacao | null;
+  versaoInstalada: string;
   toast: Aviso;
   /** Bumped to make the Options screen reload its values from the main process. */
   opcoesVersao: number;
@@ -31,6 +32,7 @@ let atual: Loja = {
   aba: 'qr',
   editandoChave: false,
   atualizacao: null,
+  versaoInstalada: '',
   toast: { msg: '', erro: false, visivel: false },
   opcoesVersao: 0,
 };
@@ -56,7 +58,7 @@ export const logado = (s: Estado | null) => !!s && (s.status === 'conectado' || 
 export function aplicarEstado(s: Estado, sincrono = false) {
   pendente = null;
   const patch: Partial<Loja> = { estado: s };
-  if (!logado(s)) patch.tela = 'unidade';   // nav is hidden while signed out: never leave a dead screen open
+  if (!logado(s) && atual.tela !== 'atualizacoes') patch.tela = 'unidade';
   mudar(patch, sincrono);
   efeitos();
 }

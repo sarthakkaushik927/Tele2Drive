@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { api, type OpcoesSalvar } from '../api';
-import { checarAtualizacao, salvarChaveApi } from '../actions';
+import { salvarChaveApi } from '../actions';
 import { chamar, recarregarEstado, recarregarOpcoes, toast, useLoja } from '../store';
 import { cx, fmt, num, useAcao } from '../util';
 import { CartaoProxy } from './ProxyCard';
@@ -32,7 +32,7 @@ function CartaoOpcoes({ visivel }: { visivel: boolean }) {
     const o = await chamar('opcoes', []);
     if (!o || o === true) return;
     setForm({
-      autoMount: !!o.autoMount, autoStart: !!o.autoStart, volumeLabel: o.volumeLabel || 'Tele2Drive',
+      autoMount: !!o.autoMount, autoStart: !!o.autoStart, volumeLabel: o.volumeLabel || 'TeleDrive',
       cacheSizeGB: String(o.cacheSizeGB ?? ''), modoEnvio: o.modoEnvio === 'cache' ? 'cache' : 'direto',
       cachePreviasMB: String(o.cachePreviasMB ?? ''), linux: o.platform === 'linux',
       pastaCache: o.pastaCache || '',
@@ -75,7 +75,7 @@ function CartaoOpcoes({ visivel }: { visivel: boolean }) {
     <div className="cartao">
       <label className="chave"><input type="checkbox" id="optAutoMount" checked={!!f?.autoMount} onChange={(e) => campo('autoMount', e.target.checked)} /> Mount the drive automatically on startup</label>
       <label className="chave"><input type="checkbox" id="optAutoStart" checked={!!f?.autoStart} disabled={!!f?.linux} onChange={(e) => campo('autoStart', e.target.checked)} /> Start at login (minimized to the tray)</label>
-      <label>Mounted drive label<input id="optVolumeLabel" placeholder="Tele2Drive" maxLength={32} value={f?.volumeLabel ?? ''} onChange={(e) => campo('volumeLabel', e.target.value)} /></label>
+      <label>Mounted drive label<input id="optVolumeLabel" placeholder="TeleDrive" maxLength={32} value={f?.volumeLabel ?? ''} onChange={(e) => campo('volumeLabel', e.target.value)} /></label>
       <h2>How copies go to Telegram</h2>
       <label className="chave opcao"><input type="radio" name="modoEnvio" value="direto" checked={f?.modoEnvio === 'direto'} onChange={() => campo('modoEnvio', 'direto')} /><span><b>Direct upload (recommended)</b><br /><small>Files are staged locally before upload to support retrying and large files. Keep enough free space in your selected cache folder; completed uploads are cleaned up.</small></span></label>
       <label className="chave opcao"><input type="radio" name="modoEnvio" value="cache" checked={f?.modoEnvio === 'cache'} onChange={() => campo('modoEnvio', 'cache')} /><span><b>With disk cache</b><br /><small>Keep a full read and write cache for faster copying, background uploads, and editing files in place (Word, Excel). This uses more space in the cache folder.</small></span></label>
@@ -136,8 +136,8 @@ function CartaoCifra() {
   return (
     <div className="cartao">
       <h2>File encryption (optional)</h2>
-      <p className="dica">Comes turned off. When you turn it on, every file you upload is <b>encrypted here on your computer</b> (AES-256) before going to Telegram. There it stays as a scrambled file with a random name: <b>nobody can open it</b>, not even Telegram itself, nor anyone who gets into your account. It only opens through Tele2Drive, with your account and your encryption password.</p>
-      <div className="aviso">If you forget that password, the encrypted files cannot be recovered by anyone. And they don't open in the Telegram app on your phone, only through Tele2Drive. Files already in the drive don't change: it applies to the next uploads.</div>
+      <p className="dica">Comes turned off. When you turn it on, every file you upload is <b>encrypted here on your computer</b> (AES-256) before going to Telegram. There it stays as a scrambled file with a random name: <b>nobody can open it</b>, not even Telegram itself, nor anyone who gets into your account. It only opens through TeleDrive, with your account and your encryption password.</p>
+      <div className="aviso">If you forget that password, the encrypted files cannot be recovered by anyone. And they don't open in the Telegram app on your phone, only through TeleDrive. Files already in the drive don't change: it applies to the next uploads.</div>
       <p className="dica" id="cifraStatus">{status}</p>
       <div id="cifraNova" className={cx(!(c && !c.existe) && 'oculto')}>
         <div className="linha">
@@ -187,9 +187,9 @@ function CartaoChaveApi() {
   return (
     <div className="cartao">
       <h2>Telegram app key</h2>
-      <p className="dica" id="chaveIntro">{!k ? 'Tele2Drive talks to Telegram with an app key (api_id and api_hash) registered at my.telegram.org.'
+      <p className="dica" id="chaveIntro">{!k ? 'TeleDrive talks to Telegram with an app key (api_id and api_hash) registered at my.telegram.org.'
         : k.source === 'none' ? 'This build does not include an app key. Register your own at my.telegram.org (API development tools) and paste api_id and api_hash below.'
-        : 'Tele2Drive talks to Telegram with an app key (api_id and api_hash) registered at my.telegram.org. This build ships with one; you can use your own instead.'}</p>
+        : 'TeleDrive talks to Telegram with an app key (api_id and api_hash) registered at my.telegram.org. This build ships with one; you can use your own instead.'}</p>
       <p className="dica" id="chaveStatus">{!k ? '' : k.source === 'user' ? `Using your own key (api_id ${k.apiId}).`
         : k.source === 'builtin' ? `Using the key built into this copy (api_id ${k.apiId}).`
         : 'No app key yet: enter your own below to be able to sign in.'}</p>
@@ -210,9 +210,8 @@ function CartaoChaveApi() {
 }
 
 function CartaoConta() {
-  const canal = useLoja((l) => l.estado?.channel?.title ?? 'Tele2Drive');
+  const canal = useLoja((l) => l.estado?.channel?.title ?? 'TeleDrive');
   const [salvando, salvar] = useAcao();
-  const [checando, checar] = useAcao();
   const [saindo, sair] = useAcao();
   const aoSair = () => sair(async () => {
     if (!confirm('Sign out? The drive will be unmounted. The files stay in the Telegram channel.')) return;
@@ -225,7 +224,6 @@ function CartaoConta() {
       <div className="acoes">
         <button className="sec" id="btBackup" disabled={salvando} onClick={() => salvar(async () => { if (await chamar('backup', [])) toast('Index saved to the channel.'); })}>Save index to Telegram now</button>
         <button className="sec" id="btDados" onClick={() => void api.abrirDados()}>Open data folder</button>
-        <button className="sec" id="btChecarAtualizacao" disabled={checando} onClick={() => checar(() => checarAtualizacao(true))}>Check for updates</button>
         <button className="perigo" id="btSair" disabled={saindo} onClick={aoSair}>Sign out</button>
       </div>
     </div>

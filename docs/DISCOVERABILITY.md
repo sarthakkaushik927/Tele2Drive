@@ -2,6 +2,7 @@
 
 ## P0 — Make the repository easy to find and evaluate
 
+- The [Tele2Drive website](https://sarthakkaushik927.github.io/Tele2Drive/) publishes from the repository’s `gh-pages` branch. The landing page includes a descriptive title and summary, canonical URL, social preview metadata, and a [sitemap](https://sarthakkaushik927.github.io/Tele2Drive/sitemap.xml).
 - Use “Mount Telegram as a Drive on Windows” in the README title and lead with the File Explorer use case in GitHub About. Use topics that describe the product and its implementation, including `telegram-drive`, `telegram-storage`, `cloud-storage`, `virtual-drive`, `windows`, `rclone`, `webdav`, `winfsp`, `electron`, and `appimage`. [GitHub repository topics](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/classifying-your-repository-with-topics)
 - Use “Telegram drive for Windows” and “mount Telegram as a drive” for readers looking for a mounted drive. Use “Telegram cloud storage” in About and keep “Telegram API ID and API hash” near the setup instructions. Recent search results include a Windows drive tutorial and Telegram cloud-drive projects. These results show relevant wording. Search volume and trend direction remain unverified. [Windows tutorial](https://www.youtube.com/watch?v=rUwzUn0UJpY) · [Telegram drive project](https://github.com/MageshwarSV/Telegram-drive) · [Google Trends guide](https://developers.google.com/search/docs/monitor-debug/trends-start)
 - Capture a real Windows Explorer mount, transfer status and the update banner using disposable demo files. Crop out phone numbers, QR codes, session details and private names. Add descriptive alt text and a small image near Downloads. Record a 30–60 second demo of mount, copy and confirmation after the workflow works on a test account.
@@ -10,7 +11,7 @@
 
 - Update `RELEASE_NOTES.md` before each release-worthy push. Lead with changes users can see and mention migrations, platform limits or recovery steps where they apply. CI uses the same file for GitHub and the offline dialog.
 - After a Windows smoke test, announce the release in relevant Telegram, Windows utilities, rclone or self-hosting communities that permit project posts. Use the repository link and the demo. List macOS and Linux as experimental and ask volunteers for their OS, architecture, installation path and results. Consider a Show HN or an open-source newsletter when installation and recovery are reproducible.
-- Keep the repo as the first destination so users see prerequisites before downloading an asset. If organic search becomes an acquisition channel, add a small project site with stable install and troubleshooting links and verify that site in Search Console. [Google SEO Starter Guide](https://developers.google.com/search/docs/fundamentals/seo-starter-guide)
+- Link announcements to the project site or repository so readers see install prerequisites before downloading an asset. Verify the project site's URL-prefix property in Search Console before using it to measure organic search. [Google SEO Starter Guide](https://developers.google.com/search/docs/fundamentals/seo-starter-guide)
 
 ## P2 — Measure and iterate
 

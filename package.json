@@ -1,9 +1,14 @@
 {
   "name": "tele2drive",
-  "version": "0.11.2",
-  "description": "Tele2Drive - use Telegram as a drive on Windows, macOS and Linux",
+  "version": "0.11.3",
+  "description": "TeleDrive - use Telegram as a drive on Windows, macOS and Linux",
   "main": "main.js",
-  "author": "dimzfrantic",
+  "author": "sarthakkaushik927",
+  "homepage": "https://sarthakkaushik927.github.io/Tele2Drive/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sarthakkaushik927/Tele2Drive.git"
+  },
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "scripts": {
@@ -15,7 +20,7 @@
     "test:offline": "corepack pnpm build:node && tsx test/test-envio-cifra.ts && tsx test/test-sync.ts && tsx test/test-pastas.ts && tsx test/test-login-cache.ts && tsx test/test-icones.ts --offline && tsx test/test-parent-folder.ts && tsx test/test-atualizacao.ts && tsx test/test-update-install.ts && tsx test/test-large-upload.ts && tsx test/test-upload-pipeline.ts && tsx test/test-encerrar.ts && tsx test/test-main-thread.ts && tsx test/test-fuse.ts && tsx test/test-cache-cifra.ts && tsx test/test-proxy.ts && tsx test/test-proxy-engine.ts",
     "test:ci": "corepack pnpm lint && corepack pnpm typecheck && corepack pnpm test:offline && tsx test/test-drive.ts --http-only && node build/check-wiring.js",
     "test": "corepack pnpm test:offline && tsx test/test-icones.ts && tsx test/test-drive.ts",
-    "test:ui": "corepack pnpm build:app && electron build/verify-login-flow.js && node build/verify-update-banner.js && electron build/verify-renderer.js",
+    "test:ui": "corepack pnpm build:app && node build/verify-login-flow.js && node build/verify-update-banner.js && node build/verify-renderer.js",
     "dist": "corepack pnpm dist:personal && corepack pnpm dist:public",
     "clean": "node build/limpar.js",
     "dist:personal": "corepack pnpm build:app && node build/limpar-dist.js && electron-builder --win nsis portable --publish never && node build/limpar-dist.js && node build/limpar.js",
@@ -24,9 +29,11 @@
   },
   "build": {
     "appId": "com.dimzfrantic.tele2drive",
-    "productName": "Tele2Drive",
+    "productName": "TeleDrive",
     "copyright": "Modified by dimzfrantic - based on Xerife TeleDisco by Xerife Tech",
     "files": [
+      "LICENSE",
+      "LICENCA.txt",
       "main.js",
       "preload.js",
       "src/**",
@@ -67,7 +74,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Tele2Drive",
+      "shortcutName": "TeleDrive",
       "artifactName": "Tele2Drive-${version}-setup.${ext}"
     },
     "portable": {

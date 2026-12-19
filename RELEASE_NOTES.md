@@ -1,9 +1,11 @@
-### In-app updates
+### TeleDrive
 
-- Check for updates to download and verify the release package for your platform. Choose Install Update when you are ready.
-- Windows uses the NSIS setup wizard. Linux can replace a writable AppImage. On macOS, open the verified disk image and replace the app in Finder.
-- Tele2Drive shows release notes on the first launch after an update, even offline.
+- Tele2Drive is now TeleDrive. Your existing sign-in, settings and upload cache are carried forward.
+- Switch between light, dark and system appearance from the top bar. Each theme uses a simple three-color palette.
+- Open the dedicated Updates screen to see the installed build, download progress, verification results and release notes. Updates are also available before Telegram sign-in.
+- App and release links point to the standalone TeleDrive repository and website.
 
-### Switching from the parent repository
+### Updating your build
 
-If your installed Tele2Drive Public 0.11.1 still checks dimzfrantic/Tele2Drive, install a package from sarthakkaushik927/Tele2Drive once to switch update sources.
+- Choose Check for updates to download and verify the release package for your platform, then choose Install Update when you are ready.
+- If your installed Tele2Drive Public 0.11.1 still checks the parent repository, install a package from sarthakkaushik927/Tele2Drive once to switch update sources.

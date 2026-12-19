@@ -23,11 +23,14 @@
 
 - Public updates now download only the matching standalone GitHub release asset, check size and SHA-256, show progress, and wait for an explicit install click. Windows keeps an NSIS recovery copy. Linux stages an atomic AppImage replacement with a previous-file backup. macOS opens the verified DMG for manual Finder replacement because the release is unsigned and unnotarized.
 - CI requires a shared notes file for GitHub and the packaged offline What's New dialog. The dialog is keyed by CI build and attempt. Tests run before release packaging. The publish job verifies the GitHub sizes and digests before making the three-asset draft public.
+- The desktop app has a dedicated Updates screen and persistent light, dark and system appearance settings. The GitHub Pages landing page is published from the separate `gh-pages` branch.
+- TeleDrive is the display and installer name. The repository slug, download asset filenames and profile name remain compatible with standalone Tele2Drive 0.11.2.
 
 ## Verification
 
 On 2026-12-19:
 
+- The standalone updater shipped in `v0.11.2-ci.8.1`. Hosted [CI](https://github.com/sarthakkaushik927/Tele2Drive/actions/runs/50478868124) and [release packaging](https://github.com/sarthakkaushik927/Tele2Drive/actions/runs/50478868126) passed, including silent NSIS replacement on a disposable Windows runner. The release contained one package per platform.
 - The pre-updater hosted CI run [50475666004](https://github.com/sarthakkaushik927/Tele2Drive/actions/runs/50475666004) and release run [50475666030](https://github.com/sarthakkaushik927/Tele2Drive/actions/runs/50475666030) passed for `969ecfd`. GitHub listed a single `v0.11.2-ci.7.1` release and published sizes and SHA-256 digests for its three assets.
 - New updater regression coverage includes invalid size and digest, partial download cleanup, a failed Windows backup leaving the original executable intact, failed Linux replacement leaving the original path intact, and offline notes displayed once per newer CI build. Playwright covers download progress, the explicit install action and the rejected-download UI. The hosted Windows release job additionally tests silent NSIS replacement on its disposable runner. Manual Windows wizard, real Linux desktop AppImage self-update and macOS Finder/Gatekeeper installation require separate device tests.
 - The full local CI and Electron UI suites passed with the updater changes. The production downloader retrieved the 146,258,097-byte Windows asset from the preceding standalone GitHub release and verified its published size and SHA-256.

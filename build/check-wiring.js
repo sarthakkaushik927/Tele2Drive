@@ -50,15 +50,14 @@ const checks = {
     .every((k) => preload.includes(k)),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),
-  // the update banner may only ever open this project's own release page
-  'update link restricted': /url\.startsWith\(`https:\/\/github\.com\/\$\{atualizacao\.REPO\}\/releases\//.test(main),
+  'update link restricted': /shell\.openExternal\(`https:\/\/github\.com\/\$\{atualizacao\.REPO\}\/releases\/latest`\)/.test(main),
   'no youtube link': !/youtube|YT_URL|abrirLink/i.test(main + js + html),
   'imperative controller removed': !fs.existsSync(path.join(rendererDir, 'controller.js')),
   'entry exports probe helpers': /export \{ render, salvarChave, checarAtualizacao \}/.test(entry),
   'renderer reaches main only via window.api': !/require\(|ipcRenderer|nodeIntegration/.test(codigo),
   'preload channels typed': semTipo.length === 0 && canaisPreload.length > 30,
   'state pushes coalesced and paused when hidden': /requestAnimationFrame/.test(codigo) && /document\.hidden/.test(codigo) && /visibilitychange/.test(codigo),
-  'footer credit': /Modified by <b>dimzfrantic<\/b> · Based on Xerife TeleDisco/.test(html),
+  'footer credit': /Original app created by Xerife Tech/.test(html),
 };
 let bad = 0;
 for (const [k, v] of Object.entries(checks)) { console.log((v ? 'ok   ' : 'FAIL ') + k); if (!v) bad++; }

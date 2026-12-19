@@ -14,7 +14,7 @@ module.exports = {
   appId: 'com.dimzfrantic.tele2drive.public',
   // baked into the packaged package.json; main.js uses it to pick a separate data folder
   extraMetadata: { variant: 'public', ...(ciBuild ? { ciBuild } : {}) },
-  productName: 'Tele2Drive Public',
+  productName: 'TeleDrive Public',
   extraResources: [{
     from: 'vendor',
     to: 'vendor',
@@ -43,7 +43,7 @@ module.exports = {
   ],
   nsis: {
     ...base.nsis,
-    shortcutName: 'Tele2Drive Public',
+    shortcutName: 'TeleDrive Public',
     artifactName: 'Tele2Drive-Public-Setup.${ext}',
   },
   portable: {

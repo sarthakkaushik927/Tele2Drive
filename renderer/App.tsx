@@ -2,8 +2,9 @@ import React from 'react';
 import { DrivePanel } from './components/DrivePanel';
 import { LoginPanel } from './components/LoginPanel';
 import { OptionsPanel } from './components/OptionsPanel';
-import { Footer, Header, LogPanel, Toast, UpdateBanner } from './components/Shell';
+import { Footer, Header, LogPanel, Toast } from './components/Shell';
 import { SyncPanel } from './components/SyncPanel';
+import { UpdatesPanel } from './components/UpdatesPanel';
 import { logado, useLoja } from './store';
 
 /**
@@ -17,12 +18,12 @@ export function App() {
     <>
       <Header />
       <main>
-        <UpdateBanner />
-        <LoginPanel visivel={v.temEstado && !v.logado} />
+        <LoginPanel visivel={v.temEstado && !v.logado && v.tela !== 'atualizacoes'} />
         <DrivePanel visivel={tela === 'unidade'} />
         <SyncPanel visivel={tela === 'sync'} />
         <OptionsPanel visivel={tela === 'opcoes'} />
         <LogPanel visivel={tela === 'registro'} />
+        <UpdatesPanel visivel={v.tela === 'atualizacoes'} />
         <Toast />
       </main>
       <Footer />

@@ -1,9 +1,24 @@
-import React, { memo, useLayoutEffect, useRef } from 'react';
-import { chamar, logado, mudar, useLoja, type Tela } from '../store';
-import { cx, useAcao } from '../util';
-import { checarAtualizacao } from '../actions';
+import React, { memo, useLayoutEffect, useRef, useState } from 'react';
+import { logado, mudar, useLoja, type Tela } from '../store';
+import { cx } from '../util';
 
-const TELAS: [Tela, string][] = [['unidade', 'Drive'], ['sync', 'Sync'], ['opcoes', 'Options'], ['registro', 'Log']];
+const TELAS: [Tela, string][] = [['unidade', 'Drive'], ['sync', 'Sync'], ['opcoes', 'Options'], ['registro', 'Log'], ['atualizacoes', 'Updates']];
+
+function Aparencia() {
+  const [tema, setTema] = useState(() => localStorage.getItem('tele2drive-theme') ?? 'system');
+  useLayoutEffect(() => {
+    if (tema === 'light' || tema === 'dark') document.documentElement.dataset.theme = tema;
+    else delete document.documentElement.dataset.theme;
+    localStorage.setItem('tele2drive-theme', tema);
+  }, [tema]);
+  return (
+    <select className="tema" aria-label="Appearance" value={tema} onChange={(event) => setTema(event.target.value)}>
+      <option value="system">System theme</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+  );
+}
 
 export const Header = memo(function Header() {
   const v = useLoja((l) => ({
@@ -12,42 +27,29 @@ export const Header = memo(function Header() {
     tela: l.tela,
     temUsuario: !!l.estado?.user,
     usuario: l.estado?.user ? (l.estado.user.name || l.estado.user.phone || '') : '',
+    temAtualizacao: !!l.atualizacao,
   }));
-  // The header carries navigation only after sign-in. Before that the window has a single job —
-  // take the app key (public build) or show the QR code — so Options and Log stay out of the way.
+  // Updates and appearance are available before sign-in; drive tools need an account.
   return (
     <header className="topo shrink-0">
-      <div className="marca flex items-center">
-        <img src="../assets/icon.png" alt="" />
-        <div><b>Tele2Drive</b><small>Telegram as a drive</small></div>
-      </div>
-      <nav className={cx(v.temEstado && !v.logado && 'oculto')}>
+      <div className="marca"><span aria-hidden="true">T</span><b>TeleDrive</b></div>
+      <nav aria-label="Main" className={cx(!v.logado && 'oculto')}>
         {TELAS.map(([tela, nome]) => (
-          <button key={tela} className={cx('nav', v.tela === tela && 'ativo')} data-tela={tela} onClick={() => mudar({ tela })}>{nome}</button>
+          <button key={tela} className={cx('nav', v.tela === tela && 'ativo')} data-tela={tela} aria-current={v.tela === tela ? 'page' : undefined}
+            data-update={tela === 'atualizacoes' && v.temAtualizacao || undefined} onClick={() => mudar({ tela })}>{nome}</button>
         ))}
       </nav>
-      <div className="usuario" id="usuario">{v.temUsuario && <>Signed in as<br /><b>{v.usuario}</b></>}</div>
+      <div className="topo-acoes">
+        {v.temEstado && !v.logado && (
+          <button className="sec" data-update={v.tela !== 'atualizacoes' && v.temAtualizacao || undefined}
+            onClick={() => mudar({ tela: v.tela === 'atualizacoes' ? 'unidade' : 'atualizacoes' })}>
+            {v.tela === 'atualizacoes' ? 'Back to sign-in' : 'Updates'}
+          </button>
+        )}
+        <div className="usuario" id="usuario">{v.temUsuario && <>Signed in as<br /><b>{v.usuario}</b></>}</div>
+        <Aparencia />
+      </div>
     </header>
-  );
-});
-
-export const UpdateBanner = memo(function UpdateBanner() {
-  const a = useLoja((l) => l.atualizacao);
-  const [baixando, baixar] = useAcao();
-  const ignorar = () => {
-    const versao = a?.versao;
-    mudar({ atualizacao: null });
-    if (versao) void chamar('ignorarAtualizacao', [versao]);
-  };
-  return (
-    <div className={cx('aviso atualizacao', !a && 'oculto')} id="avisoAtualizacao" data-versao={a?.versao}>
-      <span id="txtAtualizacao">{a ? `Version ${a.versao} is available — you have ${a.atual}.` : ''}</span>
-      {a?.percent !== undefined && <progress aria-label="Download progress" value={a.percent} max={100} />}
-      <button className="prim" id="btBaixarAtualizacao" disabled={baixando || a?.percent !== undefined} onClick={() => baixar(() => a?.pronto ? chamar('instalarAtualizacao', []) : checarAtualizacao(true))}>
-        {a?.pronto ? 'Install Update' : a?.percent !== undefined ? `Downloading ${a.percent}%` : 'Check for updates'}
-      </button>
-      <button className="sec" id="btIgnorarAtualizacao" disabled={baixando || a?.percent !== undefined} onClick={ignorar}>Skip this version</button>
-    </div>
   );
 });
 
@@ -76,7 +78,7 @@ export const Footer = memo(function Footer() {
   const versao = useLoja((l) => l.estado?.versao);
   return (
     <footer className="rodape shrink-0">
-      <span>Modified by <b>dimzfrantic</b> · Based on Xerife TeleDisco</span>
+      <span>Maintained by sarthakkaushik927 · Original app created by Xerife Tech</span>
       <span id="versaoApp">{versao ? 'v' + versao : ''}</span>
     </footer>
   );

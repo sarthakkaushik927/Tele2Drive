@@ -1,6 +1,8 @@
-# Tele2Drive contributor handoff
+# TeleDrive contributor handoff
 
 This repository is the user's independent Tele2Drive project. Read [project rules](docs/RULES.md), [architecture](docs/ARCHITECTURE.md), [CI and releases](docs/CI.md), and [development status](docs/STATUS.md) before making changes.
+
+The displayed product name is TeleDrive. Keep the `Tele2Drive` repository slug, public asset names, app profile name and installer IDs compatible with existing standalone builds.
 
 Keep the project on the latest stable Electron, React/TSX, TypeScript, Tailwind, Oxlint and pnpm versions, using the pinned lockfile. Keep the original license and attribution intact. Work inside Tele2Drive only.
 

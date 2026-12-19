@@ -119,7 +119,7 @@ export function CartaoProxy({ visivel }: { visivel: boolean }) {
   return (
     <div className="cartao" id="cartaoProxy">
       <h2>Connection (proxy)</h2>
-      <p className="dica">Use a SOCKS5 or MTProto proxy if Telegram is blocked or slow on your network. Changing it reconnects Tele2Drive; wait for uploads to finish first.</p>
+      <p className="dica">Use a SOCKS5 or MTProto proxy if Telegram is blocked or slow on your network. Changing it reconnects TeleDrive; wait for uploads to finish first.</p>
       {visivel && <FormProxy />}
     </div>
   );

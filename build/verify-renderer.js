@@ -2,16 +2,9 @@
 // behaviour that moved from the old imperative controller into typed components:
 // navigation, transfers, the letter picker, folders, chats, options, toasts, the log, and that
 // pushed engine states are coalesced per frame and ignored while the window is hidden.
-// Run: electron build/verify-renderer.js
+// Run: node build/verify-renderer.js
 'use strict';
-const path = require('path');
-const { app, BrowserWindow } = require('electron');
-
-app.disableHardwareAcceleration();
-// Hidden probe window with local files only; some CI and agent sandboxes cannot start Chromium's own sandbox.
-app.commandLine.appendSwitch('no-sandbox');
-const timeout = setTimeout(() => { console.error('UI probe timed out'); app.exit(1); }, 45000);
-timeout.unref();
+const { withAppPage } = require('./electron-ui');
 
 const PROBE = `(async () => {
   const { render } = await import('./bundle.js');
@@ -241,25 +234,9 @@ const PROBE = `(async () => {
   return out;
 })().catch((e) => ({ erro: String((e && e.stack) || e) }))`;
 
-app.whenReady().then(async () => {
-  const win = new BrowserWindow({
-    show: false,
-    width: 1100,
-    height: 800,
-    webPreferences: { preload: path.join(__dirname, 'stub-preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
-  });
-  win.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning') console.log('[page]', e.message); });
-  await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  let out;
-  try {
-    out = await win.webContents.executeJavaScript(PROBE, true);
-  } catch (e) {
-    console.log('PROBE FAILED:', e.message);
-    app.exit(1);
-    return;
-  }
-  if (out && out.erro) { console.log('PROBE FAILED:', out.erro); app.exit(1); return; }
-
+withAppPage(async (page) => {
+  const out = await page.evaluate(PROBE);
+  if (out?.erro) throw new Error(out.erro);
   const esperado = {
     drive: { screen: true, user: 'Signed in asTester', footer: 'v9.9.9', letters: ['T', 'U', 'X'], letter: 'U', items: 2, firstName: 'big.iso', firstText: '512.0 MB / 1.0 GB', firstBar: '50%', secondText: '10.0 MB', channel: 'My channel' },
     coalesced: { syncBefore: '0', after: '40', commits: true },
@@ -299,5 +276,5 @@ app.whenReady().then(async () => {
   }
   if (!falhas) console.log('ALL OK: React renderer navigation, actions and throttled state updates behave as specified');
   else console.log(`${falhas} check(s) failed`);
-  app.exit(falhas ? 1 : 0);
-}).catch((e) => { console.error('Could not load UI probe:', e.message); app.exit(1); });
+  if (falhas) throw new Error('Electron test assertions failed');
+}).catch((error) => { console.error(error); process.exitCode = 1; });

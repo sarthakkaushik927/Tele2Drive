@@ -70,18 +70,37 @@ jobs:
       - name: Smoke-test NSIS replacement on the disposable runner
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $setup = (Resolve-Path 'dist-public/Tele2Drive-Public-Setup.exe').Path
           $target = Join-Path $env:RUNNER_TEMP 'Tele2Drive NSIS smoke'
-          $exe = Join-Path $target 'Tele2Drive Public.exe'
-          $uninstaller = Join-Path $target 'Uninstall Tele2Drive Public.exe'
+          $exe = Join-Path $target 'TeleDrive Public.exe'
+          $uninstaller = Join-Path $target 'Uninstall TeleDrive Public.exe'
           function Install-Tele2Drive {
             $installer = Start-Process -FilePath $setup -ArgumentList "/S /D=$target" -WindowStyle Hidden -PassThru -Wait
             if ($installer.ExitCode -ne 0 -or !(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $uninstaller)) {
               throw "NSIS installation failed with exit code $($installer.ExitCode)"
             }
           }
+          $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
+          if ($LASTEXITCODE -eq 0 -and $latest.tag_name -match '^v0\.11\.2(-ci\.|$)' -and $latest.assets.name -contains 'Tele2Drive-Public-Setup.exe') {
+            $legacySetup = Join-Path $env:RUNNER_TEMP 'Tele2Drive-legacy-setup.exe'
+            gh release download $latest.tag_name --repo $env:GITHUB_REPOSITORY --pattern 'Tele2Drive-Public-Setup.exe' --output $legacySetup
+            if ($LASTEXITCODE -ne 0) { throw 'Could not retrieve the legacy setup' }
+            $installer = Start-Process -FilePath $legacySetup -ArgumentList "/S /D=$target" -WindowStyle Hidden -PassThru -Wait
+            if ($installer.ExitCode -ne 0 -or !(Test-Path -LiteralPath (Join-Path $target 'Tele2Drive Public.exe'))) {
+              throw 'Could not install the legacy setup'
+            }
+          }
+          $profile = Join-Path $env:APPDATA 'tele2drive-public/dados'
+          New-Item -ItemType Directory -Path $profile -Force | Out-Null
+          $sentinel = Join-Path $profile 'upgrade-smoke.txt'
+          Set-Content -LiteralPath $sentinel -Value 'Saved profile stays available'
           Install-Tele2Drive
+          if ((Get-Content -LiteralPath $sentinel) -ne 'Saved profile stays available') {
+            throw 'NSIS replacement did not preserve the legacy profile'
+          }
           $installedAsar = Join-Path $target 'resources/app.asar'
           $original = (Get-FileHash -LiteralPath $installedAsar).Hash
           Add-Content -LiteralPath $installedAsar -Value 'replacement test'
@@ -127,7 +146,7 @@ jobs:
           version=$(node -p "require('./package.json').version")
           tag="v${version}-ci.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --draft \
-            --title "Tele2Drive ${version} (build ${GITHUB_RUN_NUMBER})" \
+            --title "TeleDrive ${version} (build ${GITHUB_RUN_NUMBER})" \
             --notes-file RELEASE_NOTES.md
           metadata=$(gh api "repos/$GH_REPO/releases" | jq -ce --arg tag "$tag" '.[] | select(.tag_name == $tag and .draft)')
           test "$(jq '.assets | length' <<< "$metadata")" = 3
