@@ -10,7 +10,7 @@
     "build:renderer": "esbuild renderer/entry.tsx --bundle --format=esm --target=es2022 --minify --outfile=renderer/bundle.js && tailwindcss -i renderer/tailwind.css -o renderer/tailwind.generated.css --minify",
     "start": "corepack pnpm build:renderer && electron .",
     "lint": "oxlint src main.js preload.js renderer build test",
-    "test:offline": "node test/test-envio-cifra.js && node test/test-sync.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-icones.js --offline && node test/test-parent-folder.js && node test/test-atualizacao.js && node test/test-large-upload.js && node test/test-upload-pipeline.js && node test/test-encerrar.js && node test/test-main-thread.js && node test/test-fuse.js && node test/test-cache-cifra.js",
+    "test:offline": "node test/test-envio-cifra.js && node test/test-sync.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-icones.js --offline && node test/test-parent-folder.js && node test/test-atualizacao.js && node test/test-large-upload.js && node test/test-upload-pipeline.js && node test/test-encerrar.js && node test/test-main-thread.js && node test/test-fuse.js && node test/test-cache-cifra.js && node test/test-proxy.js",
     "test:ci": "corepack pnpm lint && corepack pnpm test:offline && node test/test-drive.js --http-only && node build/check-wiring.js",
     "test": "corepack pnpm test:offline && node test/test-icones.js && node test/test-drive.js",
     "test:ui": "corepack pnpm build:renderer && electron build/verify-login-flow.js && electron build/verify-update-banner.js",

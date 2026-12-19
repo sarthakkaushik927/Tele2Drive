@@ -10,6 +10,8 @@ const { CustomFile } = require('telegram/client/uploads');
 const { computeCheck } = require('telegram/Password');
 const { Previas } = require('./previas');
 const { aplicarCTR, novoCifrador } = require('./cifra');
+const { normalizeProxy } = require('./proxy');
+const os = require('os');
 const crypto = require('crypto');
 
 const CHANNEL_TITLE = 'Tele2Drive';
@@ -28,6 +30,36 @@ const UP_GLOBAL = 12;                   // parts in flight across every upload (
 const UP_TIMEOUT = 120 * 1000;          // one part attempt; a silent dead socket otherwise hangs forever
 const UP_OCIOSO = 60 * 1000;            // close the idle upload connections after this
 const DOWN_TIMEOUT = 60 * 1000;         // one GetFile attempt
+const APP_VERSION = '0.11.1';
+
+/** OS reported to Telegram (shown in Settings > Devices); it used to say "Windows" everywhere. */
+function sistemaOperacional(platform = process.platform, release = os.release()) {
+  const nome = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[platform] || platform || 'Unknown';
+  return release ? `${nome} ${release}` : nome;
+}
+
+/**
+ * GramJS proxy from either the app's settings ({type, host, port, ...}) or an object that is
+ * already in GramJS form ({ip, port, socksType|MTProxy}). Throws EPROXY when invalid.
+ */
+function proxyGramJS(proxy) {
+  if (!proxy) return undefined;
+  if (proxy.ip && (proxy.socksType || proxy.MTProxy)) {
+    return normalizeProxy(proxy.MTProxy
+      ? { type: 'mtproto', host: proxy.ip, port: proxy.port, secret: proxy.secret }
+      : { type: 'socks5', host: proxy.ip, port: proxy.port, username: proxy.username, password: proxy.password });
+  }
+  return normalizeProxy(proxy);
+}
+
+function opcoesCliente(extra, proxy) {
+  const o = { deviceModel: 'Tele2Drive', appVersion: APP_VERSION, systemVersion: sistemaOperacional(), ...extra };
+  const p = proxyGramJS(proxy);
+  // The upload pool (_senderEnvio) builds its connections from client._connection/_proxy, so a
+  // proxy given here also covers every dedicated upload connection.
+  if (p) o.proxy = p;
+  return o;
+}
 
 /** Rejects with ETIMEDOUT after 'ms', or as soon as 'parada' (cancellation) settles. */
 function comPrazo(promise, ms, parada) {
@@ -69,17 +101,13 @@ function regiaoIconesPE(buf) {
 }
 
 class TelegramStorage {
-  constructor({ apiId, apiHash, session, log, cacheDir }) {
+  /** @param {object} o  proxy: app proxy settings ({type:'none'|'socks5'|'mtproto', host, port, ...}) or GramJS form */
+  constructor({ apiId, apiHash, session, log, cacheDir, proxy }) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
-    this.client = new TelegramClient(new StringSession(session || ''), this.apiId, this.apiHash, {
-      connectionRetries: 10,
-      autoReconnect: true,
-      deviceModel: 'Tele2Drive',
-      appVersion: '0.11.1',
-      systemVersion: 'Windows',
-    });
+    this.client = new TelegramClient(new StringSession(session || ''), this.apiId, this.apiHash,
+      opcoesCliente({ connectionRetries: 10, autoReconnect: true }, proxy));
     this.client.setLogLevel('error');
     this.peer = null; // InputPeerChannel
     this._msgCache = new Map(); // msgId -> {msg, at}
@@ -912,14 +940,12 @@ function infoMidia(msg, { incluirCurtos = false } = {}) {
  * for the server config. A bad api_id/api_hash is refused on that first call, so a typo is caught
  * right there instead of leaving the user in front of a QR code that never loads.
  */
-async function validarChave(apiId, apiHash) {
+async function validarChave(apiId, apiHash, proxy) {
   const id = Number(String(apiId || '').trim());
   const hash = String(apiHash || '').trim().toLowerCase();
   if (!Number.isInteger(id) || id <= 0) throw new Error('api_id must be a number.');
   if (!/^[0-9a-f]{32}$/.test(hash)) throw new Error('api_hash must be 32 hexadecimal characters (0-9, a-f).');
-  const c = new TelegramClient(new StringSession(''), id, hash, {
-    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.11.1', systemVersion: 'Windows',
-  });
+  const c = new TelegramClient(new StringSession(''), id, hash, opcoesCliente({ connectionRetries: 1, autoReconnect: false }, proxy));
   c.setLogLevel('error');
   try {
     await c.connect();
@@ -932,10 +958,10 @@ async function validarChave(apiId, apiHash) {
     const m = String((e && (e.errorMessage || e.message)) || e);
     if (/API_ID/i.test(m)) throw new Error('Telegram refused this app key (API_ID_INVALID). Check api_id and api_hash at my.telegram.org.');
     if (/FLOOD/i.test(m)) throw new Error('Telegram asked to wait a bit. Try again in a few minutes.');
-    throw new Error('Could not reach Telegram to check the key: ' + m);
+    throw new Error(`Could not reach Telegram${proxyGramJS(proxy) ? ' through the proxy' : ''} to check the key: ` + m);
   } finally {
     try { await c.disconnect(); } catch (e) { /* nothing to do */ }
   }
 }
 
-module.exports = { regiaoIconesPE, infoMidia, TelegramStorage, validarChave, CHANNEL_TITLE, INDEX_FILE_NAME };
+module.exports = { regiaoIconesPE, infoMidia, TelegramStorage, validarChave, sistemaOperacional, opcoesCliente, CHANNEL_TITLE, INDEX_FILE_NAME };
