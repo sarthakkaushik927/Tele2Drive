@@ -4,6 +4,8 @@
 - Retain the original `LICENSE`, `LICENCA.txt`, and source attribution.
 - Use Node 24, Corepack and the pinned pnpm version. Keep `pnpm-lock.yaml` synchronized and use `corepack pnpm install --frozen-lockfile` in CI.
 - Use React/TSX for renderer components, Tailwind utilities for new styling, and Oxlint for linting. Preserve the existing preload IPC contract.
+- Keep code clean and follow SOLID principles. Give modules focused responsibilities, reuse existing logic, and introduce abstractions where they simplify callers or isolate a dependency.
+- Add regression tests for behavioral changes. Use Playwright for Electron UI automation and run lint, type checks, and tests before building release packages.
 - New Node-side modules use strict TypeScript. `corepack pnpm build:node` generates the CommonJS files used by Electron; keep generated JavaScript out of Git and extend the build and ASAR verification when migrating modules.
 - Keep dependencies, generated renderer bundles, vendor binaries, build outputs, local configuration and Telegram credentials out of Git.
 - Preserve file contents and previously committed metadata when uploads fail. Never discard dirty cache entries during routine cleanup.

@@ -84,7 +84,8 @@ export interface SalvarSync {
   intervaloMin?: number;
   horario?: string;
 }
-export interface InfoAtualizacao { disponivel?: boolean; atual?: string; versao?: string; url?: string }
+export interface ProgressoAtualizacao { atual: string; versao: string; percent: number }
+export interface InfoAtualizacao { disponivel?: boolean; atual?: string; versao?: string; url?: string; pronto?: boolean }
 
 type Chamada<A extends unknown[] = [], T = unknown> = (...args: A) => Promise<Resposta<T>>;
 
@@ -129,6 +130,8 @@ export interface PreloadApi {
   verificarAtualizacao: Chamada<[forcar?: boolean], InfoAtualizacao>;
   ignorarAtualizacao: Chamada<[versao: string]>;
   abrirAtualizacao: Chamada;
+  instalarAtualizacao: Chamada;
+  aoProgressoAtualizacao: (fn: (progress: ProgressoAtualizacao) => void) => void;
   aoMudarEstado: (fn: (s: Estado) => void) => void;
 }
 

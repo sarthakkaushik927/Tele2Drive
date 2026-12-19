@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { api } from './api';
 import { checarAtualizacao, render, salvarChaveApi } from './actions';
-import { iniciarVisibilidade, receberEstado, recarregarEstado, segurarQr, toast } from './store';
+import { iniciarVisibilidade, mudar, receberEstado, recarregarEstado, segurarQr, toast } from './store';
 
 const container = document.getElementById('root');
 if (!container) throw new Error('Renderer root is missing');
@@ -17,6 +17,7 @@ iniciarVisibilidade();
 api.aoMudarEstado(receberEstado);
 api.aoErro((m) => { toast(m, true); segurarQr(); });
 void recarregarEstado();
+api.aoProgressoAtualizacao((progress) => mudar({ atualizacao: progress }));
 void checarAtualizacao();
 
 /**

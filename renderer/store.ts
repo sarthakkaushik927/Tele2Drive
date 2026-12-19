@@ -10,7 +10,7 @@ import { api, chamar as chamarIpc, type Estado } from './api';
 export type Tela = 'unidade' | 'sync' | 'opcoes' | 'registro';
 export type Aba = 'qr' | 'tel';
 export interface Aviso { msg: string; erro: boolean; visivel: boolean }
-export interface Atualizacao { versao: string; atual: string }
+export interface Atualizacao { versao: string; atual: string; pronto?: boolean; percent?: number }
 
 export interface Loja {
   estado: Estado | null;
@@ -135,7 +135,7 @@ export function iguaisRaso(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   const ka = Object.keys(a);
   if (ka.length !== Object.keys(b).length) return false;
-  return ka.every((k) => Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  return ka.every((k) => Object.hasOwn(b, k) && Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 export const iguaisJson = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 

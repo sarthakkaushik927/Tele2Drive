@@ -13,7 +13,7 @@ flowchart TD
     Publish --> Cleanup[Remove previous CI releases and temporary artifacts]
 ```
 
-Each parallel build shard installs the frozen pnpm lockfile, compiles the Node-side TypeScript modules and React/Tailwind renderer, runs Oxlint, strict TypeScript checks and offline tests, fetches checksum-verified platform dependencies, builds the public Electron package, and checks its ASAR for compiled modules and private app-key exclusion.
+Each parallel shard requires a nonempty `RELEASE_NOTES.md`, runs lint, strict TypeScript checks and regression tests before packaging, then fetches checksum-verified vendor dependencies and builds its public package. Windows and Linux also run the Electron UI suite, including the Playwright updater check, before packaging. Each shard checks its ASAR for compiled modules, the CI build ID, the exact release-notes bytes and private app-key exclusion. The Windows shard exercises NSIS installation and replacement on the disposable runner.
 
 | Platform | Download |
 | --- | --- |
@@ -21,16 +21,20 @@ Each parallel build shard installs the frozen pnpm lockfile, compiles the Node-s
 | macOS universal | `Tele2Drive-Public-macOS.dmg` |
 | Linux x64 | `Tele2Drive-Public-Linux.AppImage` |
 
-All three shards must succeed before publishing. The publication job checks that its commit is still the head of `main`, publishes a draft only after all assets are present, then deletes earlier workflow-generated releases and tags. Artifacts use a one-day retention period and are deleted after successful publication. Pull requests build without publishing.
+All three shards must succeed before publishing. The publication job checks that the commit is still the head of `main`, stages exactly the three packages in a draft, compares GitHub's published asset sizes and SHA-256 digests with the local files, and uses `RELEASE_NOTES.md` as the release body. It publishes the draft as latest, removes earlier workflow-generated releases and tags, and deletes successful-run artifacts. Artifacts use a one-day retention period. Pull requests build without publishing.
 
-CI packages embed the published version's run number and attempt in `package.json` metadata. The app compares these build identifiers within a patch version, so a later push-generated release can trigger an update notice even when the base version has not changed.
+Update `RELEASE_NOTES.md` with the user-facing changes and migration instructions for each release. Keep it under 8 KiB. The app uses the bundled copy for the first launch after an update even offline. The packaged run number and attempt distinguish builds with the same base version. First-time installations establish the baseline.
+
+Public builds check the standalone project. An explicit **Check for updates** downloads and verifies the package before enabling **Install Update**. Windows launches assisted NSIS setup after keeping a recovery copy. Linux atomically replaces a writable AppImage and keeps the old image until the replacement launches. macOS uses an unsigned, unnotarized DMG and a manual Finder replacement with a user-kept backup. See the [README update steps](../README.md#update-tele2drive).
+
+The inspected Tele2Drive Public 0.11.1 EXE checks the parent repository, `dimzfrantic/Tele2Drive`. Install a package from the standalone Tele2Drive repository once to switch its release checks.
 
 ## Local commands
 
 ```sh
 corepack pnpm install --frozen-lockfile
-corepack pnpm build:app
 corepack pnpm test:ci
+corepack pnpm test:ui
 corepack pnpm start
 ```
 

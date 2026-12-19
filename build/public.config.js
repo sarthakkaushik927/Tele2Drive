@@ -3,9 +3,11 @@
 // installs it must paste their own api_id/api_hash in Options. Different appId/productName
 // means it can live side by side with the personal build.
 const pkg = require('../package.json');
+const { readReleaseNotes } = require('./release-notes');
 const base = pkg.build;
 const ciBuild = process.env.GITHUB_ACTIONS === 'true' && /^\d+$/.test(process.env.GITHUB_RUN_NUMBER || '') && /^\d+$/.test(process.env.GITHUB_RUN_ATTEMPT || '')
   ? `${pkg.version}-ci.${process.env.GITHUB_RUN_NUMBER}.${process.env.GITHUB_RUN_ATTEMPT}` : undefined;
+if (ciBuild) readReleaseNotes();
 
 module.exports = {
   ...base,
@@ -36,6 +38,7 @@ module.exports = {
   },
   files: [
     ...base.files,
+    'RELEASE_NOTES.md',
     '!src/chave-api.dat',
   ],
   nsis: {

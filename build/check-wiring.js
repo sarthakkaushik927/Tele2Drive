@@ -46,7 +46,7 @@ const checks = {
   'ipc limparChaveApi': /ipcMain\.handle\('limparChaveApi'/.test(main),
   'preload exposes key fns': /salvarChaveApi:/.test(preload) && /limparChaveApi:/.test(preload),
   'ipc verificarAtualizacao': /ipcMain\.handle\('verificarAtualizacao'/.test(main),
-  'preload exposes update fns': ['verificarAtualizacao:', 'ignorarAtualizacao:', 'abrirAtualizacao:']
+  'preload exposes update fns': ['verificarAtualizacao:', 'ignorarAtualizacao:', 'abrirAtualizacao:', 'instalarAtualizacao:', 'aoProgressoAtualizacao:']
     .every((k) => preload.includes(k)),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),

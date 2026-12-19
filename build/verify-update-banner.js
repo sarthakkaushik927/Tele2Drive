@@ -1,105 +1,56 @@
-// Loads the real renderer in a hidden window and checks the "newer version" banner:
-// it must show only when the main process reports a newer release, link out, and stay hidden
-// once the user skips that version.
-// Run: node_modules/electron/dist/electron.exe build/verify-update-banner.js
 'use strict';
-const path = require('path');
-const { app, BrowserWindow } = require('electron');
+const assert = require('node:assert/strict');
+const { mkdtemp, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { _electron } = require('playwright-core');
 
-app.disableHardwareAcceleration();
-// Hidden probe window with local files only; some CI and agent sandboxes cannot start Chromium's own sandbox.
-app.commandLine.appendSwitch('no-sandbox');
-const timeout = setTimeout(() => { console.error('UI probe timed out'); app.exit(1); }, 45000);
-timeout.unref();
-
-const PROBE = `(async () => {
-  const { render, checarAtualizacao } = await import('./bundle.js');
-  const el = (id) => document.getElementById(id);
-  const vis = (id) => !el(id).classList.contains('oculto');
-  const out = {};
-  const base = { status: 'desconectado', hasApi: true, variante: 'public', user: null, qr: null, sync: { pastas: [] }, stats: { bytes: 0, files: 0, dirs: 0 }, freeLetters: ['T', 'U'], letter: 'T', previas: null, cifra: null, apiKey: null, winfsp: true, channel: null, activity: [], log: [], versao: '0.10.0' };
-
-  // 0) at load the stub answered { ok: true, data: {} }: no banner
-  render(base);
-  out.noUpdate = { hidden: !vis('avisoAtualizacao'), footer: el('versaoApp').textContent };
-
-  // 1) a newer release is offered
-  window.api.__setResposta('verificarAtualizacao', { ok: true, data: { disponivel: true, atual: '0.10.0', versao: '0.11.0', url: 'https://github.com/dimzfrantic/Tele2Drive/releases/tag/v0.11.0' } });
-  await checarAtualizacao();
-  out.offered = {
-    visible: vis('avisoAtualizacao'),
-    text: el('txtAtualizacao').textContent,
-    mentionsNew: el('txtAtualizacao').textContent.includes('0.11.0'),
-    mentionsCurrent: el('txtAtualizacao').textContent.includes('0.10.0'),
-    versaoNoDataset: el('avisoAtualizacao').dataset.versao,
-    downloadVisible: vis('btBaixarAtualizacao'),
-    skipVisible: vis('btIgnorarAtualizacao'),
-  };
-
-  // 2) Download asks the main process to open the release page (no auto-download)
-  window.api.__limparChamadas();
-  el('btBaixarAtualizacao').click();
-  await new Promise((r) => setTimeout(r, 120));
-  out.download = {
-    chamou: window.api.__chamadas().filter((c) => c.canal === 'abrirAtualizacao').length,
-  };
-
-  // 3) Skip hides the banner and records the skipped version
-  window.api.__limparChamadas();
-  el('btIgnorarAtualizacao').click();
-  await new Promise((r) => setTimeout(r, 120));
-  const ignorar = window.api.__chamadas().find((c) => c.canal === 'ignorarAtualizacao');
-  out.skip = {
-    hidden: !vis('avisoAtualizacao'),
-    chamou: !!ignorar,
-    versaoEnviada: ignorar && ignorar.args[0],
-  };
-
-  // 4) nothing newer: the banner stays hidden even if it was shown before
-  window.api.__setResposta('verificarAtualizacao', { ok: true, data: { disponivel: false, atual: '0.10.0' } });
-  await checarAtualizacao();
-  out.nothingNew = { hidden: !vis('avisoAtualizacao') };
-
-  return out;
-})().catch((e) => ({ erro: String((e && e.stack) || e) }))`;
-
-app.whenReady().then(async () => {
-  const win = new BrowserWindow({
-    show: false,
-    width: 1100,
-    height: 800,
-    webPreferences: { preload: path.join(__dirname, 'stub-preload.js'), contextIsolation: true, nodeIntegration: false },
-  });
-  win.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning') console.log('[page]', e.message); });
-  await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-
-  let out;
+async function verify() {
+  const profile = await mkdtemp(path.join(tmpdir(), 'tele2drive-update-ui-'));
+  let app;
   try {
-    out = await win.webContents.executeJavaScript(PROBE, true);
-  } catch (e) {
-    console.log('PROBE FAILED:', e.message);
-    app.exit(1);
-    return;
+    app = await _electron.launch({
+      executablePath: require('electron'),
+      args: [path.join(__dirname, 'update-ui-fixture.js'), '--user-data-dir=' + profile],
+    });
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(8000);
+    const banner = page.locator('#avisoAtualizacao');
+    const action = banner.locator('#btBaixarAtualizacao');
+    await banner.getByRole('button', { name: 'Check for updates' }).waitFor();
+    await page.evaluate(() => {
+      window.api.__pausarResposta('verificarAtualizacao');
+      window.api.__limparChamadas();
+    });
+    await action.click();
+    await page.waitForFunction(() => window.api.__chamadas().some((call) => call.canal === 'verificarAtualizacao' && call.args[0] === true));
+    await page.evaluate(() => window.api.__emitirProgresso({ atual: '0.11.2-ci.9.1', versao: '0.11.2-ci.9.2', percent: 42 }));
+    await banner.getByRole('button', { name: 'Downloading 42%' }).waitFor();
+    assert.ok(await action.isDisabled());
+    await page.evaluate(() => {
+      window.api.__setResposta('verificarAtualizacao', { ok: true, data: { disponivel: true, atual: '0.11.2-ci.9.1', versao: '0.11.2-ci.9.2', pronto: true } });
+      window.api.__liberarResposta('verificarAtualizacao');
+    });
+    await banner.getByRole('button', { name: 'Install Update' }).waitFor();
+    const installs = () => page.evaluate(() => window.api.__chamadas().filter(({ canal }) => canal === 'instalarAtualizacao').length);
+    assert.equal(await installs(), 0);
+    await action.click();
+    await page.waitForFunction(() => window.api.__chamadas().some(({ canal }) => canal === 'instalarAtualizacao'));
+    assert.equal(await installs(), 1);
+    await page.reload();
+    await banner.getByRole('button', { name: 'Check for updates' }).waitFor();
+    await page.evaluate(() => {
+      window.api.__setResposta('verificarAtualizacao', { ok: false, error: 'Download SHA-256 does not match' });
+    });
+    await action.click();
+    await page.getByText('Download SHA-256 does not match').waitFor();
+    assert.equal(await installs(), 0);
+    await banner.waitFor({ state: 'hidden' });
+    console.log('Playwright: update progress, explicit installation and verification failure passed');
+  } finally {
+    await app?.close();
+    await rm(profile, { force: true, recursive: true });
   }
-  if (out && out.erro) { console.log('PROBE FAILED:', out.erro); app.exit(1); return; }
+}
 
-  const esperado = {
-    noUpdate: { hidden: true, footer: 'v0.10.0' },
-    offered: { visible: true, mentionsNew: true, mentionsCurrent: true, versaoNoDataset: '0.11.0', downloadVisible: true, skipVisible: true },
-    download: { chamou: 1 },
-    skip: { hidden: true, chamou: true, versaoEnviada: '0.11.0' },
-    nothingNew: { hidden: true },
-  };
-
-  let falhas = 0;
-  for (const [caso, campos] of Object.entries(esperado)) {
-    for (const [campo, valor] of Object.entries(campos)) {
-      const real = out[caso] && out[caso][campo];
-      const ok = JSON.stringify(real) === JSON.stringify(valor);
-      if (!ok) { falhas++; console.log(`FAIL ${caso}.${campo}: esperado ${JSON.stringify(valor)}, veio ${JSON.stringify(real)}`); }
-    }
-  }
-  if (!falhas) console.log('ALL OK: update banner shows only for newer releases, links out and honours skip');
-  else console.log(`${falhas} check(s) failed`);
-  app.exit(falhas ? 1 : 0);
-}).catch((e) => { console.error('Could not load UI probe:', e.message); app.exit(1); });
+verify().catch((error) => { console.error(error); process.exitCode = 1; });

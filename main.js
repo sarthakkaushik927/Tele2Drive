@@ -253,10 +253,11 @@ function finalizarRapido(code = 0) {
   app.exit(code);
 }
 
-async function quitApp() {
+async function quitApp(beforeExit) {
   if (saindo) return saindo;
   if (perguntandoSaida) { mostrarJanela(); return perguntandoSaida; }
   const busy = engine && engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo');
+  if (busy && beforeExit) throw new Error("Wait for active transfers to finish before installing.");
   if (busy) {
     // The window is usually hidden in the tray here. A message box parented to a hidden window
     // can be invisible yet still block, so show the window first.
@@ -274,6 +275,16 @@ async function quitApp() {
     clearTimeout(forcar);
     try { if (tray) { tray.destroy(); tray = null; } } catch {}
     registrarFlushSync();
+    if (beforeExit) {
+      try { await beforeExit(); }
+      catch (error) {
+        await dialog.showMessageBox(win, {
+          type: 'error', title: 'Update could not be installed', message: error.message,
+          detail: 'Reopen Tele2Drive to retry. For permission or layout errors, install the verified download manually after quitting.',
+          buttons: ['Close'],
+        });
+      }
+    }
     app.quit();
   })();
   return saindo;
@@ -281,6 +292,7 @@ async function quitApp() {
 
 app.whenReady().then(async () => {
   if (isWindows) app.setAppUserModelId('com.dimzfrantic.tele2drive');
+  const existing = fs.existsSync(configFile) || fs.existsSync(configFile + ".bak");
   config = loadConfig();
   engine = new Engine({
     dataDir, rclonePath, config,
@@ -291,6 +303,9 @@ app.whenReady().then(async () => {
   // depois de qualquer login (QR, telefone ou reconexão) monta a unidade sozinho
   engine.onLoggedIn = () => { if (config.autoMount !== false) doMount().then(() => engine.refreshLetters()).catch(() => {}); };
   createWindow();
+  win.webContents.once("did-finish-load", () => {
+    void concluirAtualizacao(existing).catch((error) => registrar("Update startup: " + error.message));
+  });
   engine.setSegundoPlano(!janelaVisivel());
   tray = new Tray(nativeImage.createFromPath(iconPath));
   tray.on('click', () => mostrarJanela());
@@ -417,42 +432,166 @@ ipcMain.handle('cifraDesligar', wrap(() => engine.desligarCifra()));
 ipcMain.handle('cifraDesbloquear', wrap((senha) => engine.desbloquearCifra(senha)));
 ipcMain.handle('cifraTrocar', wrap((atual, nova) => engine.trocarSenhaCifra(atual, nova)));
 
-// --- update check (logic lives in src/atualizacao.js) ----------------------------------------
-// Ask GitHub at most once an hour; a failed background attempt still counts as an attempt so
-// a machine that is offline or rate limited does not hammer the API.
+const updateRoot = path.join(dataDir, 'updates');
+const ciBuild = require('./package.json').ciBuild;
+const isUpdateBuild = (value) => /^\d+\.\d+\.\d+(?:-ci\.\d+\.\d+)?$/.test(value);
+let releaseCache;
+let updateTask;
+let readyUpdate;
+
 ipcMain.handle('verificarAtualizacao', wrap(async (forcar) => {
-  const atual = require('./package.json').ciBuild || app.getVersion();
-  if (forcar || atualizacao.precisaChecar(config.atualizacao)) {
-    try {
-      const r = await atualizacao.buscarRelease();
-      config.atualizacao = { checadoEm: Date.now(), tag: r.tag, url: r.url };
-    } catch (e) {
-      registrar(`update check failed: ${e.message}`);
-      config.atualizacao = { ...(config.atualizacao || {}), checadoEm: Date.now() };
-      saveConfig(config);
-      if (forcar) throw e;
-    }
-    saveConfig(config);
+  const atual = ciBuild || app.getVersion();
+  if (!app.isPackaged || VARIANTE !== 'public') {
+    if (forcar) throw new Error('In-app updates require an installed Tele2Drive Public package.');
+    return { disponivel: false, atual };
   }
-  const nova = atualizacao.avaliar({
-    atual,
-    cache: config.atualizacao,
-    ignorada: forcar ? null : config.atualizacaoIgnorada,
-  });
-  return nova ? { disponivel: true, atual, ...nova } : { disponivel: false, atual };
+  if (updateTask) {
+    if (forcar) throw new Error('An update operation is already in progress.');
+    return { disponivel: false, atual };
+  }
+  const task = async () => {
+    if (forcar || atualizacao.precisaChecar(config.atualizacao)) {
+      try {
+        releaseCache = await atualizacao.buscarRelease();
+        config.atualizacao = { checadoEm: Date.now(), tag: releaseCache.tag, url: releaseCache.url };
+      } catch (error) {
+        registrar(`Update check failed: ${error.message}`);
+        config.atualizacao = { ...config.atualizacao, checadoEm: Date.now() };
+        if (forcar) throw error;
+      } finally {
+        saveConfig(config);
+      }
+    }
+    const nova = atualizacao.avaliar({ atual, cache: config.atualizacao, ignorada: forcar ? null : config.atualizacaoIgnorada });
+    if (!nova) return { disponivel: false, atual };
+    if (!forcar) return { disponivel: true, atual, ...nova };
+    readyUpdate = undefined;
+    const asset = atualizacao.pacoteDaPlataforma(releaseCache, process.platform, process.arch);
+    const dir = path.join(updateRoot, nova.versao);
+    const file = path.join(dir, asset.name);
+    await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+    await atualizacao.verificarPacote(file, asset).catch(async () => {
+      await fs.promises.rm(file, { force: true });
+      await fs.promises.rm(file + '.part', { force: true });
+      await atualizacao.baixarPacote(asset, file, (percent) => send('progressoAtualizacao', { ...nova, atual, percent }));
+    });
+    readyUpdate = { asset, dir, file, build: nova.versao };
+    return { disponivel: true, atual, ...nova, pronto: true };
+  };
+  updateTask = task();
+  try { return await updateTask; } finally { updateTask = undefined; }
 }));
 
 ipcMain.handle('ignorarAtualizacao', wrap(async (versao) => {
-  if (!atualizacao.parseVersao(versao)) throw new Error('Unknown version.');
+  if (updateTask) throw new Error('An update operation is already in progress.');
+  if (!isUpdateBuild(versao)) throw new Error('Unknown version.');
   config.atualizacaoIgnorada = String(versao);
+  readyUpdate = undefined;
   saveConfig(config);
   return true;
 }));
 
 ipcMain.handle('abrirAtualizacao', wrap(async () => {
   const url = (config.atualizacao && config.atualizacao.url) || '';
-  // never open anything but this project's own release pages
   if (!url.startsWith(`https://github.com/${atualizacao.REPO}/releases/`)) throw new Error('No release page to open yet.');
   await shell.openExternal(url);
   return true;
 }));
+
+ipcMain.handle('instalarAtualizacao', wrap(async () => {
+  if (updateTask || quitting || !readyUpdate) throw new Error('Check for updates and verify a package first.');
+  updateTask = instalarAtualizacao(readyUpdate);
+  try { return await updateTask; } finally { updateTask = undefined; }
+}));
+
+async function instalarAtualizacao({ asset, dir, file, build }) {
+  await atualizacao.verificarPacote(file, asset);
+  const appImage = process.env.APPIMAGE;
+  if (process.platform === 'darwin') {
+    const answer = await dialog.showMessageBox(win, {
+      title: 'Install Update',
+      message: 'Replace Tele2Drive Public in Finder',
+      detail: 'Wait for uploads to finish and choose Quit from the tray. Open the verified disk image, keep a copy of your existing app, then drag the new app into Applications (or your current installation folder). Use Finder to authorize the copy if required. Eject the disk image and launch the copied app. This build is unsigned and unnotarized, so Gatekeeper may block it.',
+      buttons: ['Open Disk Image', 'Cancel'], cancelId: 1,
+    });
+    if (answer.response !== 0) return false;
+    config.updatePending = { build };
+    saveConfig(config);
+    const error = await shell.openPath(file);
+    if (error) throw new Error(`Could not open the disk image: ${error}. Package: ${file}`);
+    return true;
+  }
+
+  if (isWindows) {
+    const installed = path.dirname(process.execPath);
+    const uninstaller = path.join(installed, 'Uninstall Tele2Drive Public.exe');
+    const inside = (parent, child) => {
+      const relative = path.relative(parent, child);
+      return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
+    };
+    if (portableDir || inside(installed, dir) || inside(installed, engine._pastaCache())
+      || inside(updateRoot, installed)
+      || !fs.existsSync(uninstaller)) {
+      shell.showItemInFolder(file);
+      throw new Error('This Windows layout cannot be replaced in-app. The verified installer is selected in Explorer. Quit Tele2Drive before running it manually.');
+    }
+    return quitApp(async () => {
+      const backup = path.join(dir, 'previous');
+      if (!fs.existsSync(backup)) {
+        await atualizacao.guardarInstalacaoWindows(installed, backup);
+      }
+      config.updatePending = { build };
+      saveConfig(config);
+      const error = await shell.openPath(file);
+      if (error) throw new Error(`Windows could not start Setup: ${error}. Recovery copy: ${backup}`);
+    });
+  }
+
+  if (!appImage || !path.isAbsolute(appImage) || !appImage.toLowerCase().endsWith('.appimage')) {
+    shell.showItemInFolder(file);
+    throw new Error('This Linux layout cannot be replaced in-app. Quit Tele2Drive and install the verified AppImage manually in a writable directory.');
+  }
+  return quitApp(async () => {
+    const backup = appImage + '.previous-' + build;
+    config.updatePending = { build, appImage };
+    saveConfig(config);
+    try {
+      await atualizacao.substituirAppImage(file, appImage, backup, asset);
+    } catch (error) {
+      throw new Error(`Could not replace the AppImage: ${error.message}\nVerified package: ${file}`);
+    }
+    await dialog.showMessageBox(win, {
+      title: 'Update ready',
+      message: 'Open Tele2Drive again from the same AppImage.',
+      detail: `If the new build fails to open, restore the previous AppImage from ${backup}.`,
+    });
+  });
+}
+
+async function concluirAtualizacao(existing) {
+  if (VARIANTE !== 'public' || !ciBuild || (process.platform === 'darwin' && /\/Volumes\/|\/AppTranslocation\//.test(app.getAppPath()))) return;
+  void limparAtualizacao().catch((error) => registrar('Update cleanup: ' + error.message));
+  await atualizacao.mostrarNotas(ciBuild, path.join(dataDir, 'last-build'), path.join(__dirname, 'RELEASE_NOTES.md'), existing,
+    (detail) => dialog.showMessageBox(win, { title: 'What’s New', message: `What’s New in Tele2Drive ${ciBuild}`, detail, buttons: ['Close'] }));
+}
+
+async function limparAtualizacao() {
+  const pending = config.updatePending;
+  if (pending && isUpdateBuild(pending.build)) {
+    const dir = path.join(updateRoot, pending.build);
+    if (pending.build === ciBuild && (!pending.appImage || pending.appImage === process.env.APPIMAGE)) {
+      if (pending.appImage) await fs.promises.rm(pending.appImage + '.previous-' + pending.build, { force: true });
+      // NSIS can still have the installer open when it starts the replacement app.
+      await fs.promises.rm(dir, { force: true, recursive: true, maxRetries: 10, retryDelay: 500 });
+      delete config.updatePending;
+      saveConfig(config);
+    } else if (atualizacao.comparar(ciBuild, pending.build) < 0) {
+      const recovery = pending.appImage ? pending.appImage + '.previous-' + pending.build : dir;
+      await dialog.showMessageBox(win, {
+        title: 'Update incomplete',
+        message: 'Tele2Drive is still running the previous build.',
+        detail: `Check for updates to retry. If replacement failed, look for the installer and recovery copy at ${recovery}.`,
+      });
+    }
+  }
+}

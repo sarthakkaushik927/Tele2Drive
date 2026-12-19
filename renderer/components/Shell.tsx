@@ -1,6 +1,7 @@
 import React, { memo, useLayoutEffect, useRef } from 'react';
 import { chamar, logado, mudar, useLoja, type Tela } from '../store';
 import { cx, useAcao } from '../util';
+import { checarAtualizacao } from '../actions';
 
 const TELAS: [Tela, string][] = [['unidade', 'Drive'], ['sync', 'Sync'], ['opcoes', 'Options'], ['registro', 'Log']];
 
@@ -41,8 +42,11 @@ export const UpdateBanner = memo(function UpdateBanner() {
   return (
     <div className={cx('aviso atualizacao', !a && 'oculto')} id="avisoAtualizacao" data-versao={a?.versao}>
       <span id="txtAtualizacao">{a ? `Version ${a.versao} is available — you have ${a.atual}.` : ''}</span>
-      <button className="prim" id="btBaixarAtualizacao" disabled={baixando} onClick={() => baixar(() => chamar('abrirAtualizacao', []))}>Download</button>
-      <button className="sec" id="btIgnorarAtualizacao" onClick={ignorar}>Skip this version</button>
+      {a?.percent !== undefined && <progress aria-label="Download progress" value={a.percent} max={100} />}
+      <button className="prim" id="btBaixarAtualizacao" disabled={baixando || a?.percent !== undefined} onClick={() => baixar(() => a?.pronto ? chamar('instalarAtualizacao', []) : checarAtualizacao(true))}>
+        {a?.pronto ? 'Install Update' : a?.percent !== undefined ? `Downloading ${a.percent}%` : 'Check for updates'}
+      </button>
+      <button className="sec" id="btIgnorarAtualizacao" disabled={baixando || a?.percent !== undefined} onClick={ignorar}>Skip this version</button>
     </div>
   );
 });

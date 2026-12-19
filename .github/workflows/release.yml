@@ -44,10 +44,21 @@ jobs:
         run: corepack enable
       - name: Install dependencies
         run: corepack pnpm install --frozen-lockfile
-      - name: Build TypeScript modules and renderer
-        run: corepack pnpm build:app
-      - name: Lint and test
+      - name: Require release notes
+        run: node build/release-notes.js
+      - name: Lint, typecheck and test before packaging
         run: corepack pnpm test:ci
+      - name: Test Electron UI before packaging
+        if: runner.os == 'Windows'
+        run: corepack pnpm test:ui
+      - name: Test Electron UI before packaging (virtual display)
+        if: runner.os == 'Linux'
+        env:
+          ELECTRON_DISABLE_SANDBOX: '1'
+        run: xvfb-run -a corepack pnpm test:ui
+      - name: Build application on macOS
+        if: runner.os == 'macOS'
+        run: corepack pnpm build:app
       - name: Download vendor binaries
         run: python build/fetch-vendor.py ${{ matrix.platform }}
       - name: Package public application
@@ -56,6 +67,28 @@ jobs:
         run: corepack pnpm exec electron-builder ${{ matrix.args }} --config build/public.config.js --publish never
       - name: Verify app bundle
         run: node build/verify-release.js
+      - name: Smoke-test NSIS replacement on the disposable runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path 'dist-public/Tele2Drive-Public-Setup.exe').Path
+          $target = Join-Path $env:RUNNER_TEMP 'Tele2Drive NSIS smoke'
+          $exe = Join-Path $target 'Tele2Drive Public.exe'
+          $uninstaller = Join-Path $target 'Uninstall Tele2Drive Public.exe'
+          function Install-Tele2Drive {
+            $installer = Start-Process -FilePath $setup -ArgumentList "/S /D=$target" -WindowStyle Hidden -PassThru -Wait
+            if ($installer.ExitCode -ne 0 -or !(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $uninstaller)) {
+              throw "NSIS installation failed with exit code $($installer.ExitCode)"
+            }
+          }
+          Install-Tele2Drive
+          $installedAsar = Join-Path $target 'resources/app.asar'
+          $original = (Get-FileHash -LiteralPath $installedAsar).Hash
+          Add-Content -LiteralPath $installedAsar -Value 'replacement test'
+          Install-Tele2Drive
+          if ((Get-FileHash -LiteralPath $installedAsar).Hash -ne $original) {
+            throw 'NSIS did not restore the packaged application during replacement'
+          }
       - uses: actions/upload-artifact@v7
         if: github.event_name != 'pull_request'
         with:
@@ -88,14 +121,25 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GH_REPO/branches/main" --jq '.commit.sha')" = "$GITHUB_SHA"
-          test -s release-assets/Tele2Drive-Public-Setup.exe
-          test -s release-assets/Tele2Drive-Public-macOS.dmg
-          test -s release-assets/Tele2Drive-Public-Linux.AppImage
+          assets=(release-assets/Tele2Drive-Public-Setup.exe release-assets/Tele2Drive-Public-macOS.dmg release-assets/Tele2Drive-Public-Linux.AppImage)
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          node build/release-notes.js
           version=$(node -p "require('./package.json').version")
           tag="v${version}-ci.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" release-assets/* --target "$GITHUB_SHA" --draft \
+          gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --draft \
             --title "Tele2Drive ${version} (build ${GITHUB_RUN_NUMBER})" \
-            --notes "Built from commit $GITHUB_SHA. Windows x64, macOS universal, Linux x64."
+            --notes-file RELEASE_NOTES.md
+          metadata=$(gh api "repos/$GH_REPO/releases" | jq -ce --arg tag "$tag" '.[] | select(.tag_name == $tag and .draft)')
+          test "$(jq '.assets | length' <<< "$metadata")" = 3
+          for asset in "${assets[@]}"; do
+            file=${asset##*/}
+            size=$(stat -c %s "$asset")
+            digest=$(sha256sum "$asset" | cut -d ' ' -f 1)
+            jq -e --arg name "$file" --arg digest "sha256:$digest" --argjson size "$size" \
+              '.assets | any(.name == $name and .state == "uploaded" and .size == $size and .digest == $digest)' \
+              <<< "$metadata" >/dev/null
+          done
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq '.commit.sha')" = "$GITHUB_SHA"
           gh release edit "$tag" --draft=false --latest
           while IFS= read -r old; do
             if [[ "$old" != "$tag" && "$old" == *-ci.* ]]; then

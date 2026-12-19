@@ -21,10 +21,16 @@
 - Folder counts are computed in one file traversal with ancestor counting. Syncing with zero selected conversations no longer changes the index revision. Loading a valid index removes older complete temporary snapshots, preserving newer or unreadable snapshots.
 - The patch version is now 0.11.2. CI packages carry their run/attempt identifier so the update checker detects newer push-generated builds of the same version.
 
+- Public updates now download only the matching standalone GitHub release asset, check size and SHA-256, show progress, and wait for an explicit install click. Windows keeps an NSIS recovery copy. Linux stages an atomic AppImage replacement with a previous-file backup. macOS opens the verified DMG for manual Finder replacement because the release is unsigned and unnotarized.
+- CI requires a shared notes file for GitHub and the packaged offline What's New dialog. The dialog is keyed by CI build and attempt. Tests run before release packaging. The publish job verifies the GitHub sizes and digests before making the three-asset draft public.
+
 ## Verification
 
 On 2026-12-19:
 
+- The pre-updater hosted CI run [50475666004](https://github.com/sarthakkaushik927/Tele2Drive/actions/runs/50475666004) and release run [50475666030](https://github.com/sarthakkaushik927/Tele2Drive/actions/runs/50475666030) passed for `969ecfd`. GitHub listed a single `v0.11.2-ci.7.1` release and published sizes and SHA-256 digests for its three assets.
+- New updater regression coverage includes invalid size and digest, partial download cleanup, a failed Windows backup leaving the original executable intact, failed Linux replacement leaving the original path intact, and offline notes displayed once per newer CI build. Playwright covers download progress, the explicit install action and the rejected-download UI. The hosted Windows release job additionally tests silent NSIS replacement on its disposable runner. Manual Windows wizard, real Linux desktop AppImage self-update and macOS Finder/Gatekeeper installation require separate device tests.
+- The full local CI and Electron UI suites passed with the updater changes. The production downloader retrieved the 146,258,097-byte Windows asset from the preceding standalone GitHub release and verified its published size and SHA-256.
 - CI run 3 succeeded on all three shards and published `v0.11.1-ci.3.1` with the Windows `.exe`, macOS universal `.dmg` and Linux `.AppImage`; run artifacts were deleted. That release predates the reliability commits above.
 - Offline tests passed locally for every changed area: `test-upload-pipeline` (pool, global cap, dead-connection timeout, cancellation, 2051 MiB split into 9 segments, background finalization failure), `test-encerrar` (bounded quit with hung steps, process-tree kill, stale rclone cleanup, throttled state pushes, background intervals, rclone flags), `test-main-thread`, `test-fuse`, `test-cache-cifra`, `test-proxy`, plus the existing suite.
 - Electron UI probes passed: login flow, update banner and the new React renderer probe (coalescing, hidden pause, actions).

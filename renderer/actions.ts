@@ -29,11 +29,13 @@ export async function salvarChaveApi(idBruto: string, hashBruto: string, primeir
 }
 
 // --- newer version banner --------------------------------------------------------------------
-// The main process asks GitHub at most once a day and answers with { disponivel, versao, url }.
-// Nothing is downloaded automatically: the user gets a link to the release page.
+// A background check only announces the release. An explicit check also downloads it.
 export async function checarAtualizacao(forcar = false) {
   const r = await chamar('verificarAtualizacao', [forcar]);
-  if (!r || r === true) return;
-  if (r.disponivel && r.versao) mudar({ atualizacao: { versao: r.versao, atual: r.atual || '' } }, true);
+  if (!r || r === true) {
+    if (forcar) mudar({ atualizacao: null });
+    return;
+  }
+  mudar({ atualizacao: r.disponivel && r.versao ? { versao: r.versao, atual: r.atual || '', pronto: r.pronto } : null }, true);
   if (forcar && !r.disponivel) toast(`You are on the latest version (v${r.atual}).`);
 }

@@ -3,6 +3,12 @@
 // tested offline in test/test-atualizacao.ts.
 
 import https from 'node:https';
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { chmod, copyFile, cp, link, lstat, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { Readable, Transform, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 export const REPO = 'sarthakkaushik927/Tele2Drive';
 export const INTERVALO_MS = 60 * 60 * 1000;        // check at most once an hour
@@ -70,7 +76,7 @@ export function httpJson(url: string, { timeout = TIMEOUT_MS }: { timeout?: numb
         timeout,
       }, (res) => {
         const status = res.statusCode || 0;
-        if (status >= 300 && status < 400 && res.headers.location && saltos > 0) {
+        if (status >= 300 && status < 400 && res.headers.location?.startsWith('https://api.github.com/') && saltos > 0) {
           res.resume();
           return pedido(res.headers.location, saltos - 1);
         }
@@ -80,6 +86,7 @@ export function httpJson(url: string, { timeout = TIMEOUT_MS }: { timeout?: numb
         }
         let corpo = '';
         res.setEncoding('utf8');
+        res.on('error', reject);
         res.on('data', (c) => { corpo += c; if (corpo.length > 512 * 1024) req.destroy(new Error('response too large')); });
         res.on('end', () => {
           try { resolve(JSON.parse(corpo)); } catch { reject(new Error('invalid JSON')); }
@@ -101,5 +108,129 @@ export async function buscarRelease({ fetchJson }: { fetchJson?: (url: string) =
   if (release.draft || release.prerelease) throw new Error('latest release is a draft or prerelease');
   if (!parseVersao(release.tag_name)) throw new Error(`unexpected tag: ${release.tag_name}`);
   const tag = String(release.tag_name);
-  return { tag, url: typeof release.html_url === 'string' && release.html_url ? release.html_url : URL_PREFIXO + tag };
+  return { tag, url: typeof release.html_url === 'string' && release.html_url ? release.html_url : URL_PREFIXO + tag, ...(Array.isArray(release.assets) ? { assets: release.assets } : {}) };
+}
+
+type ReleaseAsset = { name: string; url: string; size: number; sha256: string };
+const BUILD = /^\d+\.\d+\.\d+-ci\.\d+\.\d+$/;
+
+export function pacoteDaPlataforma(release: { tag: string; assets?: unknown }, platform: string, arch: string): ReleaseAsset {
+  const name = platform === 'darwin' && ['arm64', 'x64'].includes(arch) ? 'Tele2Drive-Public-macOS.dmg'
+    : platform === 'win32' && arch === 'x64' ? 'Tele2Drive-Public-Setup.exe'
+    : platform === 'linux' && arch === 'x64' ? 'Tele2Drive-Public-Linux.AppImage' : '';
+  if (!name) throw new Error('In-app updates are unsupported on this platform or architecture.');
+  const url = `https://github.com/${REPO}/releases/download/${release.tag}/${name}`;
+  const asset = Array.isArray(release.assets) && release.assets.find((a) => a?.name === name);
+  if (!/^v\d+\.\d+\.\d+(?:-ci\.\d+\.\d+)?$/.test(release.tag)
+    || !asset || asset.browser_download_url !== url || !Number.isSafeInteger(asset.size)
+    || asset.size <= 0 || !/^sha256:[a-f0-9]{64}$/i.test(asset.digest)) {
+    throw new Error('GitHub has no matching package with valid verification metadata. Try again later.');
+  }
+  return { name, url, size: asset.size, sha256: asset.digest.slice(7).toLowerCase() };
+}
+
+function abrirDownload(url: string, redirects = 4): Promise<Readable> {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    if (target.protocol !== 'https:' || target.username || target.password || target.port
+      || !['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(target.hostname)) {
+      reject(new Error('Unexpected GitHub download redirect.'));
+      return;
+    }
+    const req = https.get(target, {
+      timeout: 30_000,
+      signal: AbortSignal.timeout(30 * 60_000),
+      headers: { 'User-Agent': 'Tele2Drive-updater' },
+    }, (res) => {
+      if (res.statusCode === 200) { resolve(res); return; }
+      res.resume();
+      if (res.statusCode && [301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects) {
+        try { resolve(abrirDownload(new URL(res.headers.location, target).href, redirects - 1)); }
+        catch (error) { reject(error); }
+        return;
+      }
+      reject(new Error(`Package download failed (HTTP ${res.statusCode}).`));
+    });
+    req.on('timeout', () => req.destroy(new Error('Package download timed out.')));
+    req.on('error', reject);
+  });
+}
+
+async function verificarFluxo(source: Readable, dest: Writable, asset: ReleaseAsset, progress = (_percent: number) => {}) {
+  let size = 0;
+  let last = -1;
+  const hash = createHash('sha256');
+  await pipeline(source, new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      size += chunk.length;
+      if (size > asset.size) { callback(new Error('Download exceeds GitHub’s published size.')); return; }
+      hash.update(chunk);
+      const percent = Math.floor(size * 100 / asset.size);
+      if (percent !== last) { progress(percent); last = percent; }
+      callback(null, chunk);
+    },
+  }), dest);
+  if (size !== asset.size) throw new Error('Download size does not match GitHub’s published size.');
+  if (hash.digest('hex') !== asset.sha256) throw new Error('Download SHA-256 does not match GitHub’s published digest.');
+}
+
+export async function verificarPacote(file: string, asset: ReleaseAsset) {
+  await verificarFluxo(createReadStream(file), new Writable({ write(_chunk, _encoding, done) { done(); } }), asset);
+}
+
+export async function baixarPacote(asset: ReleaseAsset, file: string, progress: (percent: number) => void, open = abrirDownload) {
+  const partial = file + '.part';
+  try {
+    const source = await open(asset.url);
+    await verificarFluxo(source, createWriteStream(partial, { flags: 'wx', mode: 0o600 }), asset, progress);
+    await rename(partial, file);
+  } finally {
+    await rm(partial, { force: true });
+  }
+}
+
+export async function substituirAppImage(file: string, installed: string, backup: string, asset: ReleaseAsset, replace = rename) {
+  const original = await lstat(installed);
+  if (!original.isFile() || await realpath(installed) !== installed) throw new Error('Unsupported AppImage layout. Choose a regular AppImage file in a writable directory.');
+  const stage = await mkdtemp(path.join(path.dirname(installed), '.tele2drive-update-'));
+  try {
+    const staged = path.join(stage, 'replacement.AppImage');
+    await copyFile(file, staged);
+    await verificarPacote(staged, asset);
+    await chmod(staged, (original.mode & 0o777) | 0o100);
+    await link(installed, backup);
+    try {
+      await replace(staged, installed);
+    } catch (error) {
+      await rm(backup);
+      throw error;
+    }
+  } finally {
+    await rm(stage, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export async function guardarInstalacaoWindows(installed: string, recovery: string, copy = cp) {
+  const temp = await mkdtemp(path.join(path.dirname(recovery), '.previous-'));
+  const staged = path.join(temp, 'app');
+  try {
+    await copy(installed, staged, { recursive: true, errorOnExist: true, force: false });
+    await rename(staged, recovery);
+  } finally {
+    await rm(temp, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export async function mostrarNotas(build: string, marker: string, notes: string, existing: boolean, show: (notes: string) => Promise<void>) {
+  if (!BUILD.test(build)) return;
+  const previous = await readFile(marker, 'utf8').catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  });
+  if (BUILD.test(previous) && comparar(build, previous) <= 0) return;
+  const text = (await readFile(notes, 'utf8')).trim();
+  if (!text) throw new Error('Bundled release notes are empty.');
+  if (previous || existing) await show(text);
+  await writeFile(marker + '.tmp', build, { mode: 0o600 });
+  await rename(marker + '.tmp', marker);
 }
