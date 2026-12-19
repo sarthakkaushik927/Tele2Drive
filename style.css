@@ -1,0 +1,54 @@
+:root {
+  color-scheme: light;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #14283a;
+  background: #f5f9fc;
+  line-height: 1.6;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: #075b85; text-underline-offset: .2em; }
+a:focus-visible { outline: 3px solid #1b7ba5; outline-offset: 4px; }
+.wrap { width: min(67rem, calc(100% - 2.5rem)); margin-inline: auto; }
+.bar, nav, .brand, footer { display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap; }
+.bar { padding-block: 1.2rem; justify-content: space-between; }
+.brand { gap: .65rem; color: inherit; font-weight: 750; text-decoration: none; }
+nav a { font-size: .94rem; }
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 13rem;
+  align-items: center;
+  gap: clamp(1rem, 5vw, 4rem);
+  background: linear-gradient(125deg, #e2f4ff, #fafcfe);
+  border: 1px solid #d2e5f0;
+  border-radius: 1.4rem;
+  margin: 1rem 0 3rem;
+  padding: clamp(1.5rem, 6vw, 4.5rem);
+}
+
+h1, h2, h3 { line-height: 1.14; letter-spacing: -.025em; margin: 0 0 .75rem; }
+h1 { max-width: 17ch; font-size: clamp(2.2rem, 6vw, 4.3rem); }
+h2 { font-size: clamp(1.6rem, 3vw, 2.2rem); }
+h3 { font-size: 1.2rem; }
+p { max-width: 68ch; margin: .65rem 0 1rem; }
+.hero p { font-size: 1.08rem; max-width: 48ch; }
+.hero-icon { width: 100%; height: auto; filter: drop-shadow(0 14px 18px #2c74a13d); }
+.primary, .secondary { display: inline-block; margin: .4rem .65rem .25rem 0; font-weight: 650; }
+.primary { background: #075b85; color: white; padding: .65rem 1rem; border-radius: .55rem; text-decoration: none; }
+.primary:hover { background: #094668; }
+
+main > section + section { margin-block: 2.75rem; }
+.platforms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.platforms article { display: flex; flex-direction: column; padding: 1.25rem; background: white; border: 1px solid #dce6ee; border-radius: .85rem; }
+.platforms a { margin-top: auto; font-weight: 650; }
+ol { padding-inline-start: 1.35rem; }
+li { padding-block: .2rem; }
+footer { border-top: 1px solid #d4e0e8; padding-block: 1.5rem 2.5rem; }
+
+@media (max-width: 46rem) {
+  .hero { grid-template-columns: 1fr; }
+  .hero-icon { display: none; }
+  .platforms { grid-template-columns: 1fr; }
+}

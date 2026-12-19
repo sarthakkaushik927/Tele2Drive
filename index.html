@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tele2Drive — Mount Telegram as a Drive on Windows</title>
+  <meta name="description" content="Download Tele2Drive to mount a private Telegram channel as a drive in Windows File Explorer. Includes large-file uploads, write caching, and optional encryption.">
+  <link rel="canonical" href="https://sarthakkaushik927.github.io/Tele2Drive/">
+  <link rel="icon" type="image/png" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="sitemap" type="application/xml" href="sitemap.xml">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Tele2Drive">
+  <meta property="og:title" content="Tele2Drive — Mount Telegram as a Drive on Windows">
+  <meta property="og:description" content="Browse files from a private Telegram channel directly in Windows File Explorer.">
+  <meta property="og:url" content="https://sarthakkaushik927.github.io/Tele2Drive/">
+  <meta property="og:image" content="https://sarthakkaushik927.github.io/Tele2Drive/icon.png">
+  <meta property="og:image:alt" content="Tele2Drive app icon">
+  <meta name="twitter:card" content="summary">
+</head>
+<body>
+  <header class="bar wrap">
+    <a class="brand" href="./"><img src="icon.png" width="34" height="34" alt="">Tele2Drive</a>
+    <nav aria-label="Main">
+      <a href="#downloads">Downloads</a>
+      <a href="#setup">Setup</a>
+      <a href="https://github.com/sarthakkaushik927/Tele2Drive">GitHub</a>
+    </nav>
+  </header>
+  <main class="wrap">
+    <section class="hero" aria-labelledby="title">
+      <div>
+        <h1 id="title">Mount Telegram as a drive on Windows</h1>
+        <p>Tele2Drive brings files from a private Telegram channel into Windows File Explorer. Copy large files, work with folders, and choose optional encryption for new uploads.</p>
+        <a class="primary" href="https://github.com/sarthakkaushik927/Tele2Drive/releases/latest/download/Tele2Drive-Public-Setup.exe">Download for Windows</a>
+        <a class="secondary" href="#downloads">macOS and Linux</a>
+      </div>
+      <img class="hero-icon" src="icon.png" width="196" height="196" alt="">
+    </section>
+
+    <section id="downloads" aria-labelledby="downloads-title">
+      <h2 id="downloads-title">Downloads</h2>
+      <div class="platforms">
+        <article>
+          <h3>Windows 10 and 11</h3>
+          <p>The x64 installer includes WinFsp for mounting the drive in File Explorer.</p>
+          <a href="https://github.com/sarthakkaushik927/Tele2Drive/releases/latest/download/Tele2Drive-Public-Setup.exe">Windows installer (.exe)</a>
+        </article>
+        <article>
+          <h3>macOS</h3>
+          <p>Experimental on Intel and Apple silicon. Requires macFUSE. The unsigned build may be blocked by Gatekeeper.</p>
+          <a href="https://github.com/sarthakkaushik927/Tele2Drive/releases/latest/download/Tele2Drive-Public-macOS.dmg">macOS disk image (.dmg)</a>
+        </article>
+        <article>
+          <h3>Linux</h3>
+          <p>Experimental on x64. Requires FUSE for the drive mount and AppImage runtime.</p>
+          <a href="https://github.com/sarthakkaushik927/Tele2Drive/releases/latest/download/Tele2Drive-Public-Linux.AppImage">Linux AppImage</a>
+        </article>
+      </div>
+    </section>
+
+    <section id="setup" aria-labelledby="setup-title">
+      <h2 id="setup-title">Set up your Telegram drive</h2>
+      <ol>
+        <li>Install Tele2Drive Public for your platform.</li>
+        <li>Open <a href="https://my.telegram.org/">Telegram’s developer portal</a> and get your own API ID and API hash under <strong>API development tools</strong>.</li>
+        <li>Enter the app key, sign in to Telegram, and open the mounted drive in your file manager.</li>
+      </ol>
+      <p>Use <strong>Check for updates</strong> in Tele2Drive to verify a new package before installing it. If your 0.11.1 build checks the parent repository, use the standalone installer above once to switch update sources.</p>
+      <p><a href="https://github.com/sarthakkaushik927/Tele2Drive#update-tele2drive">Read the installation and update instructions</a></p>
+    </section>
+
+    <section aria-labelledby="files-title">
+      <h2 id="files-title">Large files and local caching</h2>
+      <p>Tele2Drive splits large uploads into smaller Telegram segments. The write cache lets File Explorer stage copies, renames, and resizes before uploading. Optional encryption protects files sent to Telegram. Pending uploads can remain plaintext in the local cache.</p>
+      <p>Tele2Drive is in beta. Keep a separate copy of important files.</p>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a href="https://github.com/sarthakkaushik927/Tele2Drive">Source and credits</a>
+    <a href="https://github.com/sarthakkaushik927/Tele2Drive/releases/latest">Release notes</a>
+  </footer>
+</body>
+</html>
