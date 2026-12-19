@@ -208,5 +208,8 @@ executar('upload encryption', async () => {
   await limparCacheAntigo(cd, '：webdav{ATUAL}');
   assert.ok(fs.existsSync(path.join(cd, 'vfs', '：webdav{ATUAL}')), 'a pasta da montagem atual fica');
   console.log('OK: cache antigo do rclone é apagado (menos envios pendentes e a montagem atual)');
+  if (index._saveTimer) clearTimeout(index._saveTimer);
+  await index._saveChain;
+  fs.rmSync(tmp, { recursive: true, force: true });
   console.log('\nTODOS OS TESTES PASSARAM');
 });

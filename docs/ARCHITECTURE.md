@@ -25,11 +25,14 @@ flowchart LR
 | `src/engine.js` | Login, local index, mount lifecycle, synchronization and state |
 | `src/webdav.js` | Local authenticated filesystem protocol, streaming writes and reads |
 | `src/telegram.js` | Telegram requests, pooled multipart uploads, downloads and bounded preview work |
-| `src/proxy.js` | SOCKS5/MTProto proxy validation and proxy link parsing |
+| `src/proxy.ts` | Typed SOCKS5/MTProto proxy validation and proxy link parsing |
 | `src/mount.js` | rclone, WinFsp or FUSE mount, process-tree cleanup, stale-mount recovery and account-scoped cache recovery |
 | `src/index-store.js` | File and directory metadata and index persistence |
 | `src/previas.js` | Bounded read cache and preview prefetching |
-| `src/cifra.js` | Optional file encryption and key wrapping |
+| `src/cifra.ts` | Optional file encryption and key wrapping |
+| `src/atualizacao.ts` | Version/build comparison and latest-release lookup |
+
+The Node-side TypeScript modules are compiled to CommonJS by `corepack pnpm build:node`. Existing JavaScript consumers continue to load their compiled `.js` paths, and the release workflow verifies those files inside the packaged ASAR. Generated JavaScript is ignored by Git, alongside the generated renderer bundle.
 
 ## Upload and mount lifecycle
 

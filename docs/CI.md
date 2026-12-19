@@ -13,7 +13,7 @@ flowchart TD
     Publish --> Cleanup[Remove previous CI releases and temporary artifacts]
 ```
 
-Each parallel build shard installs the frozen pnpm lockfile, builds the React/Tailwind renderer, runs Oxlint and offline tests, fetches checksum-verified platform dependencies, builds the public Electron package, and checks its ASAR for private app-key exclusion.
+Each parallel build shard installs the frozen pnpm lockfile, compiles the Node-side TypeScript modules and React/Tailwind renderer, runs Oxlint, strict TypeScript checks and offline tests, fetches checksum-verified platform dependencies, builds the public Electron package, and checks its ASAR for compiled modules and private app-key exclusion.
 
 | Platform | Download |
 | --- | --- |
@@ -29,7 +29,7 @@ CI packages embed the published version's run number and attempt in `package.jso
 
 ```sh
 corepack pnpm install --frozen-lockfile
-corepack pnpm build:renderer
+corepack pnpm build:app
 corepack pnpm test:ci
 corepack pnpm start
 ```

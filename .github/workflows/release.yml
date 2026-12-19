@@ -44,8 +44,8 @@ jobs:
         run: corepack enable
       - name: Install dependencies
         run: corepack pnpm install --frozen-lockfile
-      - name: Build renderer
-        run: corepack pnpm build:renderer
+      - name: Build TypeScript modules and renderer
+        run: corepack pnpm build:app
       - name: Lint and test
         run: corepack pnpm test:ci
       - name: Download vendor binaries

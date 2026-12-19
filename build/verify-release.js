@@ -19,5 +19,8 @@ for (const archive of archives) {
     assert.equal(pkg.ciBuild, `${pkg.version}-ci.${process.env.GITHUB_RUN_NUMBER}.${process.env.GITHUB_RUN_ATTEMPT}`);
   }
   assert.ok(files.some((file) => /renderer[/\\]bundle\.js$/.test(file)), 'Renderer bundle missing');
+  for (const module of ['atualizacao', 'proxy', 'cifra']) {
+    assert.ok(files.some((file) => file.replace(/\\/g, '/').endsWith(`/src/${module}.js`)), `Compiled ${module} module missing`);
+  }
   console.log(`Verified public package: ${archive}`);
 }

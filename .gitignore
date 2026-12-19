@@ -27,3 +27,6 @@ artigo/
 
 renderer/bundle.js
 renderer/tailwind.generated.css
+src/atualizacao.js
+src/proxy.js
+src/cifra.js
