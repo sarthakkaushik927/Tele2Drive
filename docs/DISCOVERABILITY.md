@@ -1,10 +1,9 @@
-﻿# GitHub and search discoverability
+# GitHub and search discoverability
 
 ## P0 — Make the repository easy to find and evaluate
 
-- Set the GitHub About description to “Mount Telegram as a desktop drive. Browse private Telegram files from Windows Explorer, with experimental macOS and Linux support.”
-- Add focused topics such as `telegram`, `telegram-storage`, `virtual-drive`, `rclone`, `webdav`, `winfsp`, `electron`, and `appimage`.
-- Keep the one-sentence explanation and download links near the top of the README. Use phrases readers may search for where they describe real features, such as “mount Telegram as a drive,” “Telegram drive for Windows,” “Telegram app key,” and “Linux AppImage.” Avoid repeating the same terms in unrelated sections. [Google Search Essentials](https://developers.google.com/search/docs/essentials)
+- Use “Mount Telegram as a Drive on Windows” in the README title and lead with the File Explorer use case in GitHub About. Use topics that describe the product and its implementation, including `telegram-drive`, `telegram-storage`, `cloud-storage`, `virtual-drive`, `windows`, `rclone`, `webdav`, `winfsp`, `electron`, and `appimage`. [GitHub repository topics](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/classifying-your-repository-with-topics)
+- Use “Telegram drive for Windows” and “mount Telegram as a drive” for readers looking for a mounted drive. Use “Telegram cloud storage” in About and keep “Telegram API ID and API hash” near the setup instructions. Recent search results include a Windows drive tutorial and Telegram cloud-drive projects. These results show relevant wording. Search volume and trend direction remain unverified. [Windows tutorial](https://www.youtube.com/watch?v=rUwzUn0UJpY) · [Telegram drive project](https://github.com/MageshwarSV/Telegram-drive) · [Google Trends guide](https://developers.google.com/search/docs/monitor-debug/trends-start)
 - Capture a real Windows Explorer mount, transfer status and the update banner using disposable demo files. Crop out phone numbers, QR codes, session details and private names. Add descriptive alt text and a small image near Downloads. Record a 30–60 second demo of mount, copy and confirmation after the workflow works on a test account.
 
 ## P1 — Launch with a release people can evaluate

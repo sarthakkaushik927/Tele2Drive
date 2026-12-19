@@ -1,20 +1,24 @@
-﻿# Tele2Drive
+# Tele2Drive — Mount Telegram as a Drive on Windows
 
-Tele2Drive mounts Telegram as a drive. Browse and copy files in Windows File Explorer or a macOS or Linux file manager. The app uses private Telegram storage under your own account. For important files, keep a separate copy while Tele2Drive is in beta.
+Tele2Drive is an open-source Telegram drive for Windows 10 and 11. Mount a drive letter in File Explorer to browse and copy files stored in a private Telegram channel on your own account. It supports large-file uploads and optional file encryption. macOS and Linux builds are experimental. For important files, keep a separate copy while Tele2Drive is in beta.
 
-## Download Tele2Drive Public
+<a id="download-tele2drive-public"></a>
+
+## Download the Telegram drive app
 
 | Platform | Latest package | Requirements |
 | --- | --- | --- |
-| Windows 10/11 x64 | [NSIS installer](../../releases/latest/download/Tele2Drive-Public-Setup.exe) | WinFsp ships with setup and may require administrator approval. The Windows fallback without WinFsp is limited to 50 MB per file. |
-| macOS Intel and Apple silicon (experimental) | [Universal DMG](../../releases/latest/download/Tele2Drive-Public-macOS.dmg) | [macFUSE](https://macfuse.github.io) and its required system authorization. Current releases lack Developer ID signing and notarization, so Gatekeeper may block them. |
-| Linux x64 (experimental) | [AppImage](../../releases/latest/download/Tele2Drive-Public-Linux.AppImage) | FUSE 3 for the drive mount, plus the AppImage runtime's FUSE support. On Ubuntu this typically means `fuse3` and `libfuse2` (22.04) or `libfuse2t64` (24.04). Make the AppImage executable and run it as your user. |
+| Windows 10/11 x64 | [Download the Windows installer](../../releases/latest/download/Tele2Drive-Public-Setup.exe) | WinFsp ships with setup and may require administrator approval. The Windows fallback without WinFsp is limited to 50 MB per file. |
+| macOS Intel and Apple silicon (experimental) | [Download the macOS DMG](../../releases/latest/download/Tele2Drive-Public-macOS.dmg) | [macFUSE](https://macfuse.github.io) and its required system authorization. Current releases lack Developer ID signing and notarization, so Gatekeeper may block them. |
+| Linux x64 (experimental) | [Download the Linux AppImage](../../releases/latest/download/Tele2Drive-Public-Linux.AppImage) | FUSE 3 for the drive mount, plus the AppImage runtime's FUSE support. On Ubuntu this typically means `fuse3` and `libfuse2` (22.04) or `libfuse2t64` (24.04). Make the AppImage executable and run it as your user. |
 
 Windows WinFsp tests exercised mounted reads, writes, immediate rename, unmount, and a 2051 MiB copy reconstructed byte-for-byte using simulated Telegram storage. The macOS and Linux packages build in CI, and real-device FUSE mount and Telegram transfer verification remains pending. See [development status](docs/STATUS.md) for the test record.
 
 On macOS and Linux the mount point is `~/Tele2Drive`. The directory must be empty before mounting. On Linux, consult your distribution's documentation if its user namespace policy blocks Electron's sandbox.
 
-## Telegram app key and sign-in
+<a id="telegram-app-key-and-sign-in"></a>
+
+## Set up a Telegram API ID and API hash
 
 1. Sign in at [my.telegram.org](https://my.telegram.org) and open **API development tools**.
 2. Register an app and copy your numeric `api_id` and private `api_hash` into Tele2Drive's first-run form. Later, edit them under **Options → Telegram app key**. Changing the key requires signing in again.
