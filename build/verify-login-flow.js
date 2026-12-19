@@ -16,7 +16,7 @@ const PROBE = `(async () => {
   const vis = (id) => !el(id).classList.contains('oculto');
   const nav = document.querySelector('nav');
   const out = {};
-  const base = { status: 'desconectado', hasApi: false, variante: 'public', user: null, qr: null, sync: { pastas: [] }, stats: { bytes: 0, files: 0, dirs: 0 }, freeLetters: ['T', 'U'], letter: 'T', miniaturas: null, previas: null, cifra: null, apiKey: null, winfsp: true, channel: null, activity: [], log: [] };
+  const base = { status: 'desconectado', hasApi: false, variante: 'public', user: null, qr: null, sync: { pastas: [] }, stats: { bytes: 0, files: 0, dirs: 0 }, freeLetters: ['T', 'U'], letter: 'T', previas: null, cifra: null, apiKey: null, winfsp: true, channel: null, activity: [], log: [] };
 
   // 1) public build, first run: nothing but the key form, no nav in the header
   render({ ...base });

@@ -34,9 +34,10 @@ const PROBE = `(async () => {
   const out = {};
   const base = { status: 'conectado', hasApi: true, variante: 'public', user: { name: 'Tester' }, qr: null,
     sync: { pastas: [], auto: true, modo: 'intervalo', intervaloMin: 15, horario: '03:00', marcadas: 0 },
-    stats: { bytes: 0, files: 0, dirs: 0 }, freeLetters: ['T', 'U', 'X'], letter: 'U', miniaturas: null, previas: null,
+    stats: { bytes: 0, files: 0, dirs: 0 }, freeLetters: ['T', 'U', 'X'], letter: 'U', previas: null,
     cifra: { ligado: false, existe: false, desbloqueada: false, precisaSenha: false }, apiKey: { source: 'builtin', apiId: 1 },
-    winfsp: true, channel: { title: 'My channel' }, activity: [], log: [], platform: 'win32', versao: '9.9.9' };
+    winfsp: true, channel: { title: 'My channel' }, activity: [], log: [], platform: 'win32', versao: '9.9.9',
+    proxy: { type: 'socks5', host: '1.2.3.4', port: 1080, username: 'bob', temSegredo: true, descricao: 'SOCKS5 proxy 1.2.3.4:1080 (with login)' } };
   await espera(200);   // let the initial estado/update requests settle
 
   // 1) drive screen: header, letter picker, transfers with progress bars
@@ -142,8 +143,9 @@ const PROBE = `(async () => {
 
   // 7) options: loaded when the tab opens, saved with the edited values
   window.api.__setResposta('opcoes', { ok: true, data: { autoMount: true, autoStart: false, platform: 'win32', cacheSizeGB: 10,
-    volumeLabel: 'MyDrive', miniaturas: false, modoEnvio: 'direto', cachePreviasMB: 300, pastaCache: 'D:/cache' } });
+    volumeLabel: 'MyDrive', modoEnvio: 'direto', cachePreviasMB: 300, pastaCache: 'D:/cache' } });
   window.api.__limparChamadas();
+  window.api.__setResposta('proxy', { ok: true, data: { type: 'socks5', host: '1.2.3.4', port: 1080, username: 'bob', temSegredo: true, descricao: 'SOCKS5 proxy 1.2.3.4:1080 (with login)' } });
   nav('opcoes');
   await espera(200);
   out.options = {
@@ -165,10 +167,54 @@ const PROBE = `(async () => {
   const opc = (chamadas('salvarOpcoes')[0] || { args: [{}] }).args[0];
   out.options.saved = { volumeLabel: opc.volumeLabel, modoEnvio: opc.modoEnvio, cacheSizeGB: opc.cacheSizeGB, cachePreviasMB: opc.cachePreviasMB, pastaCache: opc.pastaCache, autoMount: opc.autoMount };
   out.options.reloaded = chamadas('opcoes').length;
+  out.options.noThumbnails = !('miniaturas' in opc) && !document.querySelector('#optMiniaturas, #infoMiniaturas');
 
-  // 8) encryption card follows the engine state
+  // 7b) proxy card (#10/#11): loaded with the options, secrets only in password inputs
+  out.proxy = {
+    loaded: chamadas('proxy').length > 0, type: el('proxyTipo').value, host: el('proxyHost').value, port: el('proxyPorta').value,
+    user: el('proxyUsuario').value, socks: vis('proxySocks'), mtprotoHidden: !vis('proxyMtproto'),
+    keepsSecret: el('proxySenha').placeholder.includes('leave empty'), now: el('proxyAtual').textContent,
+    fakeTlsNote: el('proxyMtproto').textContent.includes('FakeTLS'),
+  };
+  window.api.__setResposta('lerLinkProxy', { ok: true, data: { type: 'mtproto', host: 'p.example', port: 443, secret: 'dd00ff' } });
+  window.api.__limparChamadas();
+  el('proxyLink').value = 'tg://proxy?server=p.example&port=443&secret=dd00ff';
+  el('btProxyLink').click();
+  await espera();
+  out.proxyLink = {
+    sent: (chamadas('lerLinkProxy')[0] || { args: [] }).args[0], type: el('proxyTipo').value, host: el('proxyHost').value,
+    port: el('proxyPorta').value, secret: el('proxySegredo').value, linkCleared: el('proxyLink').value === '', mtproto: vis('proxyMtproto'),
+  };
+  el('btTestarProxy').click();
+  await espera();
+  out.proxyLink.tested = (chamadas('testarProxy')[0] || { args: [] }).args[0];
+  window.api.__setResposta('salvarProxy', { ok: false, error: 'FakeTLS (ee) proxy secrets are not supported yet' });
+  el('btSalvarProxy').click();
+  await espera();
+  out.proxySaveError = { shown: vis('proxyErro'), text: el('proxyErro').textContent, secretKept: el('proxySegredo').value };
+  window.api.__setResposta('salvarProxy', { ok: true, data: { proxy: 'MTProto proxy p.example:443', reconectado: true } });
+  window.api.__limparChamadas();
+  el('btSalvarProxy').click();
+  await espera(200);
+  out.proxySaved = {
+    errorHidden: !vis('proxyErro'), secretCleared: el('proxySegredo').value === '', toast: el('toast').textContent,
+    reloaded: chamadas('proxy').length, noQrWhenSignedIn: chamadas('qrIniciar').length === 0,
+  };
+  digitar('proxyTipo', 'none');
+  await espera(50);
+  out.proxySaved.none = !vis('proxyMtproto') && !vis('proxySocks');
+  window.api.__limparChamadas();
+  el('btSalvarProxy').click();
+  await espera();
+  out.proxySaved.direct = (chamadas('salvarProxy')[0] || { args: [] }).args[0];
+
+  // 8) encryption card follows the engine state; #12 plaintext-cache warning while on
+  render({ ...base, cifra: { ligado: false, existe: false, desbloqueada: false, precisaSenha: false } });
+  out.cifraNew = { newShown: vis('cifraNova'), note: el('avisoCacheCifraNova').textContent.includes('BitLocker'), warnHidden: !vis('avisoCacheCifra') };
+  render({ ...base, cifra: { ligado: false, existe: true, desbloqueada: true, precisaSenha: false } });
+  out.cifraOff = { warnHidden: !vis('avisoCacheCifra') };
   render({ ...base, cifra: { ligado: true, existe: true, desbloqueada: true, precisaSenha: false } });
-  out.cifra = { active: vis('cifraAtiva'), newHidden: !vis('cifraNova'), checked: el('optCifrar').checked, status: el('cifraStatus').textContent.includes('On') };
+  out.cifra = { warn: vis('avisoCacheCifra') && el('avisoCacheCifra').textContent.includes('unencrypted in the local cache'), active: vis('cifraAtiva'), newHidden: !vis('cifraNova'), checked: el('optCifrar').checked, status: el('cifraStatus').textContent.includes('On') };
 
   // 9) log screen
   render({ ...base, log: ['line one', 'line two'] });
@@ -179,6 +225,19 @@ const PROBE = `(async () => {
   // 10) signing out returns to the login screen and hides the nav
   render({ ...base, status: 'desconectado', user: null });
   out.signedOut = { login: vis('telaLogin'), navHidden: document.querySelector('nav').classList.contains('oculto'), logHidden: !vis('telaRegistro') };
+  // connection settings are reachable before login, and the form exists once (Options unmounted it)
+  out.loginProxy = { entry: vis('passoConexao'), closed: !el('formProxy') };
+  el('btConexao').click();
+  await espera();
+  out.loginProxy.open = !!el('formProxy') && document.querySelectorAll('#proxyTipo').length === 1 && !!el('formProxy').closest('#telaLogin');
+  render({ ...base, status: 'desconectado', user: null, hasApi: false });
+  out.loginProxy.onKeyStep = vis('passoChave') && vis('passoConexao');
+  // saving while a QR login waits restarts the QR through the new connection
+  render({ ...base, status: 'aguardando-qr', user: null, qr: { dataUrl: 'data:image/png;base64,AA==' } });
+  window.api.__limparChamadas();
+  el('btSalvarProxy').click();
+  await espera(200);
+  out.loginProxy.qrRestarted = chamadas('qrIniciar').length;
   return out;
 })().catch((e) => ({ erro: String((e && e.stack) || e) }))`;
 
@@ -216,11 +275,19 @@ app.whenReady().then(async () => {
       screen: true, loaded: 1, label: 'MyDrive', autoMount: true, cacheHidden: true, previas: '300', folder: 'D:/cache',
       cacheShown: true, folderPending: 'Default folder (click Save)',
       saved: { volumeLabel: 'Renamed', modoEnvio: 'cache', cacheSizeGB: 20, cachePreviasMB: 300, pastaCache: '', autoMount: true },
-      reloaded: 2,
+      reloaded: 2, noThumbnails: true,
     },
-    cifra: { active: true, newHidden: true, checked: true, status: true },
+    proxy: { loaded: true, type: 'socks5', host: '1.2.3.4', port: '1080', user: 'bob', socks: true, mtprotoHidden: true, keepsSecret: true, now: 'Now: SOCKS5 proxy 1.2.3.4:1080 (with login)', fakeTlsNote: true },
+    proxyLink: { sent: 'tg://proxy?server=p.example&port=443&secret=dd00ff', type: 'mtproto', host: 'p.example', port: '443', secret: 'dd00ff', linkCleared: true, mtproto: true,
+      tested: { type: 'mtproto', host: 'p.example', port: 443, secret: 'dd00ff' } },
+    proxySaveError: { shown: true, text: 'FakeTLS (ee) proxy secrets are not supported yet', secretKept: 'dd00ff' },
+    proxySaved: { errorHidden: true, secretCleared: true, toast: 'Connection settings saved: MTProto proxy p.example:443. Reconnected.', reloaded: 1, noQrWhenSignedIn: true, none: true, direct: { type: 'none' } },
+    cifraNew: { newShown: true, note: true, warnHidden: true },
+    cifraOff: { warnHidden: true },
+    cifra: { warn: true, active: true, newHidden: true, checked: true, status: true },
     log: { screen: true, text: 'line one\nline two' },
     signedOut: { login: true, navHidden: true, logHidden: true },
+    loginProxy: { entry: true, closed: true, open: true, onKeyStep: true, qrRestarted: 1 },
   };
 
   let falhas = 0;

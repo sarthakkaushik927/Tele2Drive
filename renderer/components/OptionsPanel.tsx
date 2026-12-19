@@ -3,13 +3,16 @@ import { api, type OpcoesSalvar } from '../api';
 import { checarAtualizacao, salvarChaveApi } from '../actions';
 import { chamar, recarregarEstado, recarregarOpcoes, toast, useLoja } from '../store';
 import { cx, fmt, num, useAcao } from '../util';
+import { CartaoProxy } from './ProxyCard';
+
+const AVISO_CACHE = 'Files waiting to upload stay unencrypted in the local cache until they finish uploading; use full-disk encryption (BitLocker/FileVault/LUKS) to protect them.';
 
 const PREVIAS: [number, string][] = [[0, 'Off (nothing is stored)'], [256, '256 MB'], [512, '512 MB'], [1024, '1 GB'], [2048, '2 GB'], [5120, '5 GB'], [10240, '10 GB']];
 
 interface Form {
   autoMount: boolean; autoStart: boolean; volumeLabel: string; cacheSizeGB: string;
-  miniaturas: boolean; modoEnvio: 'direto' | 'cache'; cachePreviasMB: string;
-  linux: boolean; semMiniaturas: boolean; pastaCache: string;
+  modoEnvio: 'direto' | 'cache'; cachePreviasMB: string;
+  linux: boolean; pastaCache: string;
 }
 
 /** Upload, cache and thumbnail options: loaded from the main process whenever the tab opens. */
@@ -17,10 +20,7 @@ function CartaoOpcoes({ visivel }: { visivel: boolean }) {
   const versao = useLoja((l) => l.opcoesVersao);
   const info = useLoja((l) => {
     const s = l.estado;
-    const mi = s?.miniaturas;
     return {
-      miniaturas: !mi || !mi.ligado ? 'Off.' : !s?.mounted ? 'Starts when the drive is mounted.'
-        : mi.total ? `${num(mi.feitos)} of ${num(mi.total)} ready${mi.rodando ? ' — preparing...' : mi.feitos >= mi.total ? ' ✓' : ''}` : (mi.ativo ? 'Starting...' : ''),
       previas: s?.previas ? `In use: ${fmt(s.previas.bytes)} of ${fmt(s.previas.limite)} (${num(s.previas.arquivos)} previews)` : (s?.cachePreviasMB === 0 ? 'Off: nothing is stored on disk.' : ''),
       pastaCache: s?.pastaCache ?? '',
     };
@@ -33,8 +33,8 @@ function CartaoOpcoes({ visivel }: { visivel: boolean }) {
     if (!o || o === true) return;
     setForm({
       autoMount: !!o.autoMount, autoStart: !!o.autoStart, volumeLabel: o.volumeLabel || 'Tele2Drive',
-      cacheSizeGB: String(o.cacheSizeGB ?? ''), miniaturas: !!o.miniaturas, modoEnvio: o.modoEnvio === 'cache' ? 'cache' : 'direto',
-      cachePreviasMB: String(o.cachePreviasMB ?? ''), linux: o.platform === 'linux', semMiniaturas: !!o.platform && o.platform !== 'win32',
+      cacheSizeGB: String(o.cacheSizeGB ?? ''), modoEnvio: o.modoEnvio === 'cache' ? 'cache' : 'direto',
+      cachePreviasMB: String(o.cachePreviasMB ?? ''), linux: o.platform === 'linux',
       pastaCache: o.pastaCache || '',
     });
     setPastaEscolhida(undefined);
@@ -58,7 +58,7 @@ function CartaoOpcoes({ visivel }: { visivel: boolean }) {
     if (!f) return;
     const o: OpcoesSalvar = {
       autoMount: f.autoMount, autoStart: f.autoStart, volumeLabel: f.volumeLabel, cacheSizeGB: Number(f.cacheSizeGB),
-      miniaturas: f.miniaturas, modoEnvio: f.modoEnvio, cachePreviasMB: Number(f.cachePreviasMB),
+      modoEnvio: f.modoEnvio, cachePreviasMB: Number(f.cachePreviasMB),
     };
     if (pastaEscolhida !== undefined) o.pastaCache = pastaEscolhida;
     const r = await chamar('salvarOpcoes', [o]);
@@ -90,10 +90,6 @@ function CartaoOpcoes({ visivel }: { visivel: boolean }) {
       <p className="dica">To avoid filling drive C:, put the cache on another drive (e.g. D:).</p>
       <p className="dica caminho" id="infoPastaCache">{textoPasta}</p>
       <div className="acoes"><button className="sec" id="btPastaCache" disabled={escolhendo} onClick={aoEscolher}>Choose another folder...</button><button className="sec" id="btPastaPadrao" onClick={() => setPastaEscolhida('')}>Use the default folder</button></div>
-      <h2>Icons and thumbnails</h2>
-      <label className="chave"><input type="checkbox" id="optMiniaturas" checked={!!f?.miniaturas} disabled={!!f?.semMiniaturas} onChange={(e) => campo('miniaturas', e.target.checked)} /> Preload icons and thumbnails for opened folders (Windows)</label>
-      <p className="dica">Optional. Off by default to avoid background disk, CPU and network activity.</p>
-      <p className="dica" id="infoMiniaturas">{info.miniaturas}</p>
       <div className="acoes"><button className="prim" id="btSalvarOpc" disabled={salvando || !f} onClick={aoSalvar}>Save</button><button className="sec" id="btLimparPrevias" disabled={limpando} onClick={aoLimpar}>Clear read cache</button></div>
     </div>
   );
@@ -148,6 +144,7 @@ function CartaoCifra() {
           <label>Create a password (at least 6 characters)<input type="password" id="cifraSenha1" ref={reg('cifraSenha1')} autoComplete="new-password" /></label>
           <label>Repeat the password<input type="password" id="cifraSenha2" ref={reg('cifraSenha2')} autoComplete="new-password" /></label>
         </div>
+        <p className="dica" id="avisoCacheCifraNova">{AVISO_CACHE}</p>
         <div className="acoes"><button className="prim" id="btCifraLigar" disabled={ligando} onClick={aoLigar}>Turn on encryption</button></div>
       </div>
       <div id="cifraDesbloq" className={cx(!c?.precisaSenha && 'oculto')}>
@@ -156,6 +153,7 @@ function CartaoCifra() {
       </div>
       <div id="cifraAtiva" className={cx(!(c && c.existe && c.desbloqueada) && 'oculto')}>
         <label className="chave"><input type="checkbox" id="optCifrar" checked={cifrarLocal ?? !!c?.ligado} disabled={cifrarLocal !== null} onChange={(e) => void aoCifrar(e.target.checked)} /> Encrypt the next uploaded files</label>
+        <div className={cx('aviso', !(cifrarLocal ?? !!c?.ligado) && 'oculto')} id="avisoCacheCifra">{AVISO_CACHE}</div>
         <details>
           <summary>Change password</summary>
           <div className="linha">
@@ -240,6 +238,7 @@ export const OptionsPanel = memo(function OptionsPanel({ visivel }: { visivel: b
       <h1>Options</h1>
       <CartaoOpcoes visivel={visivel} />
       <CartaoCifra />
+      <CartaoProxy visivel={visivel} />
       <CartaoChaveApi />
       <CartaoConta />
     </section>

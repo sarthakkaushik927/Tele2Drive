@@ -17,7 +17,7 @@ const PROBE = `(async () => {
   const el = (id) => document.getElementById(id);
   const vis = (id) => !el(id).classList.contains('oculto');
   const out = {};
-  const base = { status: 'desconectado', hasApi: true, variante: 'public', user: null, qr: null, sync: { pastas: [] }, stats: { bytes: 0, files: 0, dirs: 0 }, freeLetters: ['T', 'U'], letter: 'T', miniaturas: null, previas: null, cifra: null, apiKey: null, winfsp: true, channel: null, activity: [], log: [], versao: '0.10.0' };
+  const base = { status: 'desconectado', hasApi: true, variante: 'public', user: null, qr: null, sync: { pastas: [] }, stats: { bytes: 0, files: 0, dirs: 0 }, freeLetters: ['T', 'U'], letter: 'T', previas: null, cifra: null, apiKey: null, winfsp: true, channel: null, activity: [], log: [], versao: '0.10.0' };
 
   // 0) at load the stub answered { ok: true, data: {} }: no banner
   render(base);

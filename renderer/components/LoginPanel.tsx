@@ -3,6 +3,7 @@ import { api } from '../api';
 import { salvarChaveApi } from '../actions';
 import { aplicarEstado, chamar, ler, mudar, mudarUi, pedirQrDeNovo, recarregarEstado, toast, useLoja, type Aba } from '../store';
 import { cx, focarDepois, normalizaTelefone, useAcao } from '../util';
+import { ConexaoLogin } from './ProxyCard';
 
 const BETA = <div className="aviso beta">⚠️ <b>Beta version.</b> Tele2Drive is still being tested: only use it with files you have a copy of somewhere else. Don't put your only personal or important files here for now.</div>;
 export { BETA };
@@ -166,6 +167,7 @@ export const LoginPanel = memo(function LoginPanel({ visivel }: { visivel: boole
         </ol>
       </div>
       <CartaoTelefone visivel={!formChave && inicio && v.aba === 'tel'} />
+      {visivel && <ConexaoLogin />}
       <div className={cx('acoes', !(v.publico && !formChave) && 'oculto')} id="linhaTrocarChave"><button className="sec" id="btTrocarChave" onClick={trocarChave}>Change app key</button></div>
     </section>
   );

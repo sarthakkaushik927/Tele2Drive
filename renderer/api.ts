@@ -21,8 +21,13 @@ export interface SyncInfo {
 }
 export interface CifraInfo { ligado: boolean; existe: boolean; desbloqueada: boolean; precisaSenha: boolean }
 export interface ChaveInfo { source: 'user' | 'builtin' | 'none'; apiId?: number | string }
-export interface MiniaturasInfo { ligado?: boolean; ativo?: boolean; rodando?: boolean; feitos: number; total: number }
 export interface PreviasInfo { bytes: number; limite: number; arquivos: number }
+
+export type TipoProxy = 'none' | 'socks5' | 'mtproto';
+/** Renderer-safe proxy settings: the stored secret/password is never sent, only `temSegredo`. */
+export interface ProxyInfo { type: TipoProxy; host?: string; port?: number | string; username?: string; temSegredo?: boolean; descricao?: string }
+/** Proxy settings to test or save. An empty password/secret with an unchanged type keeps the stored one. */
+export interface ProxyCfg { type: TipoProxy; host?: string; port?: number | string; username?: string; password?: string; secret?: string }
 
 export interface Estado {
   status: string;
@@ -47,7 +52,8 @@ export interface Estado {
   log: string[];
   sync?: SyncInfo | null;
   previas: PreviasInfo | null;
-  miniaturas: MiniaturasInfo | null;
+  /** Safe description of the Telegram connection (a string, or the ProxyInfo with `descricao`). */
+  proxy?: string | ProxyInfo | null;
 }
 
 export interface Opcoes {
@@ -56,7 +62,6 @@ export interface Opcoes {
   platform?: string;
   cacheSizeGB: number;
   volumeLabel?: string;
-  miniaturas: boolean;
   modoEnvio: 'direto' | 'cache';
   cachePreviasMB: number;
   pastaCache: string;
@@ -113,6 +118,10 @@ export interface PreloadApi {
   validarChaveApi: Chamada<[id: string, hash: string]>;
   salvarChaveApi: Chamada<[id: string, hash: string]>;
   limparChaveApi: Chamada;
+  proxy: Chamada<[], ProxyInfo>;
+  salvarProxy: Chamada<[cfg: ProxyCfg], { proxy?: string; reconectado?: boolean }>;
+  testarProxy: Chamada<[cfg: ProxyCfg], boolean>;
+  lerLinkProxy: Chamada<[link: string], ProxyCfg>;
   cifraLigar: Chamada<[senha: string]>;
   cifraDesligar: Chamada<[senha?: string]>;
   cifraDesbloquear: Chamada<[senha: string]>;
