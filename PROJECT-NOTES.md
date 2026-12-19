@@ -1,5 +1,7 @@
 # Tele2Drive — English rebuild notes
 
+These are historical notes from the original English rebuild. The standalone repository's current architecture, dependency commands, verification status and release process are maintained in [docs/](docs/) and [CLAUDE.md](CLAUDE.md).
+
 Personal fork of [XerifeTech-code/xerife-teledisco](https://github.com/XerifeTech-code/xerife-teledisco)
 v0.10.0: translated to English, renamed to **Tele2Drive**, new theme/layout/icon, no YouTube links,
 and a built-in form for using your own Telegram app key.

@@ -1,19 +1,17 @@
-'use strict';
 // Offline checks for the quit/background fixes: bounded shutdown when Telegram or the local
 // server never answer, process-tree kill of the mount process, leftover rclone cleanup,
 // throttled state pushes and async thumbnail bookkeeping.
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { spawn } = require('node:child_process');
-const { Engine } = require('../src/engine');
-const { Mounter, killStaleRclone, runCmd } = require('../src/mount');
+import { assert, executar, sleep } from './helpers.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import cp, { spawn } from 'node:child_process';
+import { Engine } from '../src/engine.js';
+import { Mounter, killStaleRclone, runCmd } from '../src/mount.js';
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const nunca = () => new Promise(() => {});
-const vivo = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-async function esperar(cond, ms) { const fim = Date.now() + ms; while (Date.now() < fim) { if (cond()) return true; await sleep(50); } return cond(); }
+const nunca = () => new Promise<never>(() => {});
+const vivo = (pid?: number) => { assert.ok(pid); try { process.kill(pid, 0); return true; } catch (e: unknown) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
+async function esperar(cond: () => boolean, ms: number) { const fim = Date.now() + ms; while (Date.now() < fim) { if (cond()) return true; await sleep(50); } return cond(); }
 
 // A child that starts a grandchild and prints the grandchild PID, then idles.
 function arvore() {
@@ -22,11 +20,14 @@ function arvore() {
     const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
     console.log(g.pid);
     setInterval(() => {}, 1000);`;
-  const p = spawn(process.execPath, ['-e', codigo], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-  return new Promise((resolve) => p.stdout.once('data', (d) => resolve({ proc: p, neto: Number(String(d).trim()) })));
+  const p = spawn(process.execPath, ['-e', codigo], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  return new Promise<{ proc: typeof p; neto: number }>((resolve, reject) => {
+    p.once('error', reject);
+    p.stdout.once('data', (d) => resolve({ proc: p, neto: Number(String(d).trim()) }));
+  });
 }
 
-(async () => {
+executar('shutdown', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tele2drive-encerrar-'));
 
   // 1. runCmd always settles, killing a command that outlives its timeout.
@@ -43,7 +44,7 @@ function arvore() {
     const { proc, neto } = await arvore();
     const pidFile = path.join(tmp, 'rclone.pid');
     fs.writeFileSync(pidFile, JSON.stringify({ pid: proc.pid }));
-    const m = new Mounter({ rclonePath: 'x', cacheDir: path.join(tmp, 'cache'), pidFile });
+    const m = new Mounter({ rclonePath: 'x', cacheDir: path.join(tmp, 'cache'), pidFile, log: () => {} });
     m.proc = proc; m.mode = 'rclone'; m.letter = 'T';
     const t0 = Date.now();
     await m.unmount();
@@ -59,7 +60,7 @@ function arvore() {
   // 3. killSync (used from process 'exit' handlers) takes the tree down synchronously.
   {
     const { proc, neto } = await arvore();
-    const m = new Mounter({ rclonePath: 'x', cacheDir: path.join(tmp, 'cache') });
+    const m = new Mounter({ rclonePath: 'x', cacheDir: path.join(tmp, 'cache'), pidFile: undefined, log: () => {} });
     m.proc = proc;
     m.killSync();
     assert.ok(await esperar(() => !vivo(proc.pid), 3000), 'killSync killed the process');
@@ -73,8 +74,8 @@ function arvore() {
     const pidFile = path.join(tmp, 'stale.pid');
     const p = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
     fs.writeFileSync(pidFile, JSON.stringify({ pid: p.pid }));
-    const comoRclone = async () => ({ ok: true, out: process.platform === 'win32' ? '"rclone.exe","' + p.pid + '"' : '/opt/Tele2Drive/rclone-arm64\n' });
-    const killed = [];
+    const comoRclone = async () => ({ ok: true, out: process.platform === 'win32' ? '"rclone.exe","' + p.pid + '"' : '/opt/Tele2Drive/rclone-arm64\n', timedOut: false });
+    const killed: number[] = [];
     assert.equal(await killStaleRclone(pidFile, { run: comoRclone, kill: async (pid) => { killed.push(pid); process.kill(pid); } }), true);
     assert.deepEqual(killed, [p.pid]);
     assert.ok(!fs.existsSync(pidFile));
@@ -82,7 +83,7 @@ function arvore() {
 
     const outro = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
     fs.writeFileSync(pidFile, JSON.stringify({ pid: outro.pid }));
-    const naoRclone = async () => ({ ok: true, out: process.platform === 'win32' ? '"node.exe","' + outro.pid + '"' : '/usr/local/bin/node\n' });
+    const naoRclone = async () => ({ ok: true, out: process.platform === 'win32' ? '"node.exe","' + outro.pid + '"' : '/usr/local/bin/node\n', timedOut: false });
     const r = await killStaleRclone(pidFile, { run: naoRclone, kill: async () => { throw new Error('must not kill'); } });
     assert.equal(r, false); assert.ok(vivo(outro.pid), 'unrelated process (PID reused) left alone');
     outro.kill();
@@ -95,17 +96,17 @@ function arvore() {
 
   // 5. Engine.encerrar finishes within its deadline even when every network call hangs.
   {
-    const chamadas = [];
+    const chamadas: string[] = [];
     const e = new Engine({ dataDir: path.join(tmp, 'eng1'), rclonePath: 'x', config: {}, saveConfig: () => {} });
     e.tg = {
       peer: {}, previas: null,
       findLatestIndex: () => nunca(), backupIndex: () => nunca(), deleteMessages: () => nunca(),
       disconnect: () => { chamadas.push('disconnect'); return nunca(); },
-    };
+    } as unknown as NonNullable<typeof e.tg>;
     e.mounter.unmount = () => { chamadas.push('unmount'); return nunca(); };
-    e.mounter.killSync = () => chamadas.push('killSync');
+    e.mounter.killSync = () => { chamadas.push('killSync'); };
     const fakeHttp = { closeAllConnections: () => chamadas.push('closeAll') };
-    e.server = { active: new Map(), server: fakeHttp, close: () => nunca() };
+    e.server = { active: new Map(), server: fakeHttp, close: () => nunca() } as unknown as NonNullable<typeof e.server>;
     e._iniciarTimers();
     e.index.changed(); // pending index change -> final backup is attempted
     assert.ok(e._backupTimer, 'backup scheduled');
@@ -125,9 +126,9 @@ function arvore() {
   {
     const e = new Engine({ dataDir: path.join(tmp, 'eng2'), rclonePath: 'x', config: { apiId: '12345', apiHash: 'a'.repeat(32), session: 'x' }, saveConfig: () => {} });
     let conexoes = 0;
-    e._newClient = () => { conexoes++; e.tg = { connect: () => Promise.reject(new Error('offline')), disconnect: async () => {} }; };
+    e._newClient = () => { conexoes++; e.tg = { connect: () => Promise.reject(new Error('offline')), disconnect: async () => {} } as unknown as NonNullable<typeof e.tg>; };
     const r = e.resume();
-    await esperar(() => conexoes === 1 && e._acordar, 2000);
+    await esperar(() => conexoes === 1 && !!e._acordar, 2000);
     const t0 = Date.now();
     await e.encerrar({ prazoMs: 2000 });
     assert.equal(await r, false);
@@ -140,7 +141,7 @@ function arvore() {
   // 7. State pushes are throttled (and slower in the background); none after quit.
   {
     let n = 0;
-    const e = new Engine({ dataDir: path.join(tmp, 'eng3'), rclonePath: 'x', config: {}, onState: () => { n++; } });
+    const e = new Engine({ dataDir: path.join(tmp, 'eng3'), rclonePath: 'x', config: {}, saveConfig: () => {}, onState: () => { n++; } });
     await sleep(400); n = 0;
     for (let i = 0; i < 100; i++) e._emit();
     await sleep(400);
@@ -165,16 +166,17 @@ function arvore() {
 
   // 8. Background polling is spaced out while hidden.
   {
-    const e = new Engine({ dataDir: path.join(tmp, 'eng4'), rclonePath: 'x', config: {} });
+    const e = new Engine({ dataDir: path.join(tmp, 'eng4'), rclonePath: 'x', config: {}, saveConfig: () => {} });
     let buscas = 0;
     e.buscarMudancas = async () => { buscas++; e._ultimaBusca = Date.now(); return false; };
     e.segundoPlano = true;
     e._ultimaBusca = Date.now() - 2 * 60 * 1000; // 2 min ago: due in the foreground, not in the background
     e._iniciarTimers();
-    e._tBusca._onTimeout();
+    const tick = e._tBusca as unknown as { _onTimeout: () => void };
+    tick._onTimeout();
     assert.equal(buscas, 0, 'hidden: change check waits 5 minutes');
     e.segundoPlano = false;
-    e._tBusca._onTimeout();
+    tick._onTimeout();
     assert.equal(buscas, 1, 'visible: change check every minute');
     await e.encerrar({ prazoMs: 500 });
     console.log('OK background polling interval');
@@ -188,13 +190,13 @@ function arvore() {
     for (const n of restos) fs.writeFileSync(path.join(dir, n), 'x');
     fs.writeFileSync(path.join(dir, 'outro.json'), '{}');
     const config = { miniaturas: true };
-    const e = new Engine({ dataDir: dir, rclonePath: 'x', config });
+    const e = new Engine({ dataDir: dir, rclonePath: 'x', config, saveConfig: () => {} });
     await e._limpezaMiniaturas;
     for (const n of restos) assert.ok(!fs.existsSync(path.join(dir, n)), n + ' removed');
     assert.ok(fs.existsSync(path.join(dir, 'outro.json')), 'other data untouched');
     assert.ok(!('miniaturas' in config), 'old setting dropped');
     assert.ok(!('miniaturas' in e.state()), 'no thumbnail state');
-    assert.equal(typeof e.setMiniaturas, 'undefined');
+    assert.equal('setMiniaturas' in e, false);
     await e.encerrar({ prazoMs: 500 });
     console.log('OK thumbnail worker leftovers removed');
   }
@@ -205,9 +207,9 @@ function arvore() {
     const own = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
     fs.writeFileSync(pidFile, JSON.stringify({ pid: own.pid }));
     // Fails fast after the stale check: on Windows C: is always "in use"; elsewhere rclone is missing.
-    const m = new Mounter({ rclonePath: path.join(tmp, 'no-rclone'), cacheDir: path.join(tmp, 'cache'), pidFile });
-    m.proc = own;
-    await assert.rejects(m.mount({ letter: process.platform === 'win32' ? 'C' : 'T', port: 1, token: 'x', userId: 1, channelId: 2 }));
+    const m = new Mounter({ rclonePath: path.join(tmp, 'no-rclone'), cacheDir: path.join(tmp, 'cache'), pidFile, log: () => {} });
+    m.proc = own as unknown as NonNullable<typeof m.proc>;
+    await assert.rejects(m.mount({ letter: process.platform === 'win32' ? 'C' : 'T', port: 1, token: 'x', userId: 1, channelId: 2, label: 'Tele2Drive', cacheSizeGB: 1, comCache: false, cifrado: false }));
     await sleep(300);
     assert.ok(vivo(own.pid), 'own live rclone not killed on remount');
     assert.ok(fs.existsSync(pidFile), 'pid file of the live rclone kept');
@@ -217,18 +219,17 @@ function arvore() {
 
   // 11. rclone flags: bounded I/O timeout and a free-space floor for the VFS cache.
   {
-    const cp = require('node:child_process');
     const modPath = require.resolve('../src/mount');
     const original = cp.spawn;
-    let capturados = null;
-    cp.spawn = (cmd, args, opts) => { capturados = args; return original(process.execPath, ['-e', 'process.exit(3)'], { ...opts, env: process.env }); };
+    let capturados: string[] = [];
+    cp.spawn = ((_cmd: string, args: string[], opts: cp.SpawnOptions) => { capturados = args; return original(process.execPath, ['-e', 'process.exit(3)'], { ...opts, env: process.env }); }) as typeof cp.spawn;
     delete require.cache[modPath];
     try {
-      const { Mounter: M2 } = require('../src/mount');
-      const m = new M2({ rclonePath: process.execPath, cacheDir: path.join(tmp, 'cache-args'), pidFile: path.join(tmp, 'args.pid') });
-      await assert.rejects(m._mountRclone({ letter: 'T', port: 1234, token: 'tok', label: 'Tele2Drive', cacheSizeGB: 10, comCache: false, userId: 1, channelId: 2, device: -1 }), /could not mount|Timed out/);
+      const { Mounter: M2 } = require('../src/mount') as typeof import('../src/mount.js');
+      const m = new M2({ rclonePath: process.execPath, cacheDir: path.join(tmp, 'cache-args'), pidFile: path.join(tmp, 'args.pid'), log: () => {} });
+      await assert.rejects(m._mountRclone({ letter: 'T', port: 1234, token: 'tok', label: 'Tele2Drive', cacheSizeGB: 10, comCache: false, userId: 1, channelId: 2, device: -1, cifrado: false }), /could not mount|Timed out/);
     } finally { cp.spawn = original; delete require.cache[modPath]; }
-    assert.ok(Array.isArray(capturados), 'rclone spawn captured');
+    assert.ok(capturados.length > 0, 'rclone spawn captured');
     assert.ok(capturados.includes('--timeout=15m'), 'I/O timeout 15m');
     assert.ok(!capturados.some((a) => a === '--timeout=2h'), 'no 2h timeout');
     assert.ok(capturados.includes('--vfs-cache-min-free-space=2G'), 'cache keeps 2G free');
@@ -237,6 +238,4 @@ function arvore() {
   }
 
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log('TUDO OK');
-  process.exit(0);
-})().catch((e) => { console.error('FALHOU:', e); process.exit(1); });
+});

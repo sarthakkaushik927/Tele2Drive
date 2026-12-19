@@ -36,4 +36,4 @@ corepack pnpm start
 
 For a public platform build, run `python build/fetch-vendor.py windows`, `macos` or `linux`, followed by `corepack pnpm dist:public`. Packages are unsigned. macOS and Linux require their filesystem driver prerequisites. The real mount integration tests remain separate from the CI HTTP test.
 
-On Windows with WinFsp installed and the verified vendor binaries present, `node test/test-drive.js` mounts a disposable drive using local simulated Telegram storage. `node test/test-drive.js --large` also writes 2051 MiB, verifies nine segments and the complete SHA-256 hash, and requires at least 7 GiB free in the temporary directory. Both tests unmount and clean the disposable files; neither uses a Telegram account.
+On Windows with WinFsp installed and the verified vendor binaries present, `corepack pnpm exec tsx test/test-drive.ts` mounts a disposable drive using local simulated Telegram storage. Add `--large` to also write 2051 MiB, verify nine segments and the complete SHA-256 hash, and require at least 7 GiB free in the temporary directory. Both tests unmount and clean the disposable files; neither uses a Telegram account.

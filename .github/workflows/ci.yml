@@ -47,7 +47,7 @@ jobs:
       - name: Offline tests
         run: corepack pnpm test:offline
       - name: HTTP drive integration
-        run: node test/test-drive.js --http-only
+        run: corepack pnpm exec tsx test/test-drive.ts --http-only
 
   ui:
     name: Electron UI tests (${{ matrix.os }})

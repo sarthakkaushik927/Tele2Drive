@@ -1,23 +1,21 @@
-'use strict';
 // Login salvo (reconexão sem internet / sessão encerrada) e cache de carregamento (prévias).
-const assert = require('assert');
-const os = require('os');
-const path = require('path');
-const fs = require('fs');
-const { Engine } = require('../src/engine');
-const { TelegramStorage } = require('../src/telegram');
+import { assert, executar, sleep } from './helpers.js';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+import { Engine } from '../src/engine.js';
+import { TelegramStorage } from '../src/telegram.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdlogin-'));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-(async () => {
+executar('login and preview cache', async () => {
   // ---------- login salvo ----------
   const salvo = { session: 'SESSAO-SALVA', apiId: '1', apiHash: 'a'.repeat(32) };
-  let gravado = null;
+  let gravado: { session?: string } = {};
   const e = new Engine({ dataDir: path.join(tmp, 'd1'), rclonePath: 'x', config: { ...salvo }, saveConfig: (c) => { gravado = { ...c }; } });
   assert.strictEqual(e.state().status, 'reconectando', 'abre já reconectando (não mostra QR)');
   let falhas = 2, entrou = false;
-  e._newClient = function () { this.tg = { connect: async () => { if (falhas-- > 0) throw new Error('sem internet'); }, sessaoValida: async () => true, disconnect: () => {} }; };
+  e._newClient = () => { e.tg = { connect: async () => { if (falhas-- > 0) throw new Error('sem internet'); }, sessaoValida: async () => true, disconnect: () => {} } as unknown as NonNullable<typeof e.tg>; };
   e._afterLogin = async function () { entrou = true; this.status = 'conectado'; };
   const qr = e.startQr(); // a tela tenta gerar QR enquanto reconecta: tem que ser ignorado
   assert.strictEqual(await qr, undefined);
@@ -25,18 +23,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.strictEqual(await e.resume(), true);
   assert.ok(entrou && e.status === 'conectado');
   assert.ok(Date.now() - t0 > 10000, 'tentou de novo depois de falhar');
-  assert.strictEqual(e.config.session, 'SESSAO-SALVA', 'login continua salvo');
+  assert.strictEqual((e.config as { session?: string }).session, 'SESSAO-SALVA', 'login continua salvo');
   console.log('OK: sem internet ao ligar, reconecta sozinho com o login salvo');
 
   const e2 = new Engine({ dataDir: path.join(tmp, 'd2'), rclonePath: 'x', config: { ...salvo }, saveConfig: (c) => { gravado = { ...c }; } });
-  e2._newClient = function () { this.tg = { connect: async () => {}, sessaoValida: async () => false, disconnect: () => {} }; };
+  e2._newClient = () => { e2.tg = { connect: async () => {}, sessaoValida: async () => false, disconnect: () => {} } as unknown as NonNullable<typeof e2.tg>; };
   assert.strictEqual(await e2.resume(), false);
   assert.strictEqual(e2.status, 'desconectado');
   assert.strictEqual(gravado.session, '', 'sessão encerrada no Telegram: pede login de novo');
   console.log('OK: sessão encerrada pelo Telegram pede login de novo');
 
-  const e3 = new Engine({ dataDir: path.join(tmp, 'd3'), rclonePath: 'x', config: { ...salvo } });
-  e3._newClient = function () { this.tg = { connect: async () => { throw new Error('sem internet'); }, disconnect: () => {} }; };
+  const e3 = new Engine({ dataDir: path.join(tmp, 'd3'), rclonePath: 'x', config: { ...salvo }, saveConfig: () => {} });
+  e3._newClient = () => { e3.tg = { connect: async () => { throw new Error('sem internet'); }, disconnect: () => {} } as unknown as NonNullable<typeof e3.tg>; };
   const pr = e3.resume();
   await sleep(300);
   e3.pararReconexao();
@@ -48,10 +46,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const dir = path.join(tmp, 'previas');
   const mk = () => new TelegramStorage({ apiId: 1, apiHash: 'a'.repeat(32), session: '', cacheDir: dir });
   const MB = 1024 * 1024;
-  let baixados = [];
-  const falso = (tg) => { tg._getChunk = async (part, o) => { baixados.push(o); return Buffer.alloc(Math.min(MB, part.size - o), o / MB + 1); }; tg._aquecerMensagens = async () => {}; return tg; };
+  let baixados: number[] = [];
+  const falso = (tg: ReturnType<typeof mk>) => { tg._getChunk = async (part, o) => { baixados.push(o); return Buffer.alloc(Math.min(MB, part.size - o), o / MB + 1); }; tg._aquecerMensagens = async () => {}; return tg; };
   const video = { path: '/v/filme.mp4', parts: [{ msgId: 5, size: 5 * MB + 10, chat: { type: 'channel', id: '9', hash: '1' } }] };
-  const ler = async (tg, pt, s, e) => { const out = []; for await (const b of tg.readRange(pt, s, e)) out.push(b); return Buffer.concat(out); };
+  const ler = async (tg: ReturnType<typeof mk>, pt: (typeof video.parts)[number], s: number, e: number) => { const out: Buffer[] = []; for await (const b of tg.readRange(pt, s, e)) out.push(b); return Buffer.concat(out); };
 
   const tg1 = falso(mk());
   tg1.preaquecer([video, { path: '/v/a.txt', parts: [{ msgId: 6, size: 100 }] }]);
@@ -69,6 +67,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.deepStrictEqual(baixados, [], 'começo e fim vieram do cache em disco, sem baixar');
   await ler(tg2, video.parts[0], 2 * MB, 2 * MB + 5);
   assert.deepStrictEqual(baixados, [2 * MB], 'o meio do arquivo é baixado normalmente');
+  assert.ok(tg2.previas);
   assert.ok(tg2.previas.info().arquivos >= 2);
   await tg2.previas.limpar();
   assert.strictEqual(tg2.previas.info().arquivos, 0);
@@ -78,10 +77,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await Promise.all(Array.from({ length: 12 }, () => ler(tg2, video.parts[0], 0, 1000)));
   assert.deepStrictEqual(baixados, [0]);
   assert.strictEqual(tg2.previas.info().bytes, MB);
-  tg2._activeUploads = 1;
+  const uploadState = tg2 as unknown as { _activeUploads: number };
+  uploadState._activeUploads = 1;
   tg2.preaquecer([{ path: '/v/another.mp4', parts: [{ msgId: 99, size: MB }] }]);
   assert.strictEqual(tg2._filaPrev.length, 0, 'preview work must yield to uploads');
-  tg2._activeUploads = 0;
+  uploadState._activeUploads = 0;
   const lots = Array.from({ length: 200 }, (_, i) => ({ path: `/v/${i}.mp4`, parts: [{ msgId: i + 100, size: MB }] }));
   for (let i = 0; i < lots.length; i += 16) tg2.preaquecer(lots.slice(i, i + 16));
   assert.ok(tg2._filaPrev.length <= 32 && tg2._naFila.size <= 33, 'prefetch queue must stay bounded');
@@ -91,6 +91,4 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   console.log('OK: cache de carregamento (prévias) em disco');
 
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log('TUDO OK');
-  process.exit(0);
-})().catch((e) => { console.error('FALHOU:', e); process.exit(1); });
+});

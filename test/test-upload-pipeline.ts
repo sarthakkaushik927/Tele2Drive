@@ -1,30 +1,32 @@
-'use strict';
 // Offline upload pipeline tests. Telegram is SIMULATED at the MTProto sender level:
 // these tests measure concurrency, timeouts, cancellation and segment math, not live throughput.
-const assert = require('node:assert/strict');
-const { Readable } = require('node:stream');
-const os = require('node:os');
-const fs = require('node:fs');
-const path = require('node:path');
-const { Api } = require('telegram');
-const { TelegramStorage } = require('../src/telegram');
-const { DriveServer, PART_SIZE } = require('../src/webdav');
-const { IndexStore } = require('../src/index-store');
+import { assert, executar, sleep } from './helpers.js';
+import { Readable } from 'node:stream';
+import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Api } from 'telegram';
+import { TelegramStorage } from '../src/telegram.js';
+import { DriveServer, PART_SIZE } from '../src/webdav.js';
+import { IndexStore } from '../src/index-store.js';
 
 const KiB = 1024, MiB = 1024 * KiB;
 const UP_PARTE = 512 * KiB;
 const TG_MAX_PARTS = 4000; // Telegram's per-file part limit for non-premium accounts
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+type PartRequest = Api.upload.SaveFilePart | Api.upload.SaveBigFilePart;
+type FakeOptions = { latency?: number; hang?: (req: PartRequest, sender: {sent: number}) => boolean };
 
 /** Fake GramJS client exposing the internals the upload pool uses (no own getSender). */
-function fakeClient({ latency = 3, hang = () => false } = {}) {
-  const stats = { senders: [], inFlight: 0, maxInFlight: 0, perFile: new Map(), maxPerFile: 0, parts: new Map(), sendFiles: [], events: [] };
+function fakeClient({ latency = 3, hang = () => false }: FakeOptions = {}) {
+  const stats = { senders: [] as FakeSender[], inFlight: 0, maxInFlight: 0, perFile: new Map<string, number>(), maxPerFile: 0,
+    parts: new Map<string, Map<number, { size: number; total: number | null }>>(), sendFiles: [] as Array<{k: string; parts: number; big: boolean}>, events: [] as Array<{t: string; k: string; part?: number}> };
   class FakeSender {
-    constructor() { this.connected = false; this.isConnecting = false; this.isReconnecting = false; this.disconnected = false; this.sent = 0; stats.senders.push(this); }
+    connected = false; isConnecting = false; isReconnecting = false; disconnected = false; sent = 0;
+    constructor() { stats.senders.push(this); }
     async connect() { await sleep(1); this.connected = true; return true; }
     isConnected() { return this.connected; }
     async disconnect() { this.connected = false; this.disconnected = true; }
-    send(req) {
+    send(req: PartRequest) {
       this.sent++;
       const k = req.fileId.toString();
       if (hang(req, this)) return new Promise(() => {}); // dead socket: never answers
@@ -32,23 +34,24 @@ function fakeClient({ latency = 3, hang = () => false } = {}) {
       const f = (stats.perFile.get(k) || 0) + 1; stats.perFile.set(k, f); stats.maxPerFile = Math.max(stats.maxPerFile, f);
       stats.events.push({ t: 'part', k, part: req.filePart });
       return sleep(latency).then(() => {
-        stats.inFlight--; stats.perFile.set(k, stats.perFile.get(k) - 1);
+        stats.inFlight--; stats.perFile.set(k, (stats.perFile.get(k) || 0) - 1);
         if (!stats.parts.has(k)) stats.parts.set(k, new Map());
-        stats.parts.get(k).set(req.filePart, { size: req.bytes.length, total: req instanceof Api.upload.SaveBigFilePart ? req.fileTotalParts : null });
+        stats.parts.get(k)?.set(req.filePart, { size: req.bytes.length, total: req instanceof Api.upload.SaveBigFilePart ? req.fileTotalParts : null });
         return true;
       });
     }
   }
   class FakeClient {
-    constructor() { this.session = { dcId: 2 }; this._connection = class { constructor(o) { this.o = o; } }; this._log = null; }
+    session = { dcId: 2 }; _connection = class { constructor(readonly o: unknown) {} }; _log = null;
     getSender() { throw new Error('the dedicated upload pool should be used'); }
     _createExportedSender() { return new FakeSender(); }
     async getDC() { return { ipAddress: '127.0.0.1', port: 443 }; }
-    async sendFile(peer, o) {
+    async sendFile(_peer: unknown, o: {file: Api.InputFile | Api.InputFileBig}) {
       const k = o.file.id.toString();
       stats.events.push({ t: 'sendFile-start', k });
       await sleep(40); // Telegram assembling the segment
       const got = stats.parts.get(k);
+      assert.ok(got);
       assert.equal(got.size, o.file.parts, 'every part acknowledged before sendFile');
       stats.sendFiles.push({ k, parts: o.file.parts, big: o.file instanceof Api.InputFileBig });
       stats.events.push({ t: 'sendFile-end', k });
@@ -59,26 +62,26 @@ function fakeClient({ latency = 3, hang = () => false } = {}) {
   return { client: new FakeClient(), stats };
 }
 
-function storage(opts) {
+function storage(opts?: FakeOptions) {
   const tg = new TelegramStorage({ apiId: 1, apiHash: 'a'.repeat(32), session: '' });
   const { client, stats } = fakeClient(opts);
-  tg.client = client;
-  tg.peer = {};
+  tg.client = client as unknown as typeof tg.client;
+  tg.peer = {} as unknown as NonNullable<typeof tg.peer>;
   return { tg, stats };
 }
 
 const zeros = Buffer.alloc(MiB);
-function body(size) {
+function body(size: number) {
   const r = Readable.from((function* () { for (let o = 0; o < size; o += 64 * KiB) yield zeros.subarray(0, Math.min(64 * KiB, size - o)); })());
-  r.headers = { 'content-length': String(size) };
-  return r;
+  return Object.assign(r, { headers: { 'content-length': String(size) } });
 }
 
-(async () => {
+const activeUploads = (tg: object) => (tg as { _activeUploads: number })._activeUploads;
+executar('upload pipeline', async () => {
   // 1. Parts are spread over several dedicated connections, bounded per file and globally.
   {
     const { tg, stats } = storage();
-    const files = [0, 1, 2].map((n) => tg.novoEnvio({ nome: `f${n}.bin`, tamanho: 20 * MiB }));
+    const files = [0, 1, 2].map((n) => tg.novoEnvio({ nome: `f${n}.bin`, tamanho: 20 * MiB, cifrar: undefined, onProgress: undefined, ref: undefined }));
     await Promise.all(files.map(async (e) => { for (let o = 0; o < 20 * MiB; o += 64 * KiB) await e.escrever(zeros.subarray(0, 64 * KiB)); await e.concluir(''); }));
     const used = stats.senders.filter((s) => s.sent > 0).length;
     assert.ok(used >= 2 && used <= tg.upConexoes, `parts spread over ${used} connections`);
@@ -95,7 +98,7 @@ function body(size) {
     let hung = 0;
     const { tg, stats } = storage({ hang: (req) => req.filePart === 3 && hung++ === 0 });
     tg.upTimeoutMs = 150;
-    const e = tg.novoEnvio({ nome: 'stall.bin', tamanho: 8 * MiB });
+    const e = tg.novoEnvio({ nome: 'stall.bin', tamanho: 8 * MiB, cifrar: undefined, onProgress: undefined, ref: undefined });
     for (let o = 0; o < 8 * MiB; o += 64 * KiB) await e.escrever(zeros.subarray(0, 64 * KiB));
     const t0 = Date.now();
     const r = await e.concluir('');
@@ -111,7 +114,7 @@ function body(size) {
   {
     const { tg } = storage({ hang: () => true });
     tg.upTimeoutMs = 60000;
-    const e = tg.novoEnvio({ nome: 'cancel.bin', tamanho: 20 * MiB });
+    const e = tg.novoEnvio({ nome: 'cancel.bin', tamanho: 20 * MiB, cifrar: undefined, onProgress: undefined, ref: undefined });
     const writing = (async () => { for (let o = 0; o < 20 * MiB; o += 64 * KiB) await e.escrever(zeros.subarray(0, 64 * KiB)); })();
     await sleep(50);
     const t0 = Date.now();
@@ -120,7 +123,7 @@ function body(size) {
     assert.ok(Date.now() - t0 < 1000, 'cancel is immediate');
     await sleep(10);
     assert.equal(tg._upVoando, 0, 'slots returned after cancel');
-    assert.equal(tg._activeUploads, 0);
+    assert.equal(activeUploads(tg), 0);
     await tg.disconnect();
     console.log('OK: cancelling an upload with hung parts returns immediately and frees every slot');
   }
@@ -135,7 +138,7 @@ function body(size) {
       const index = new IndexStore(path.join(dir, 'a.json'));
       const server = new DriveServer({ index, storage: tg });
       const size = 2 * 1024 * MiB + 3 * MiB + 5;
-      const res = { writeHead(s) { this.status = s; }, end() {} };
+      const res = { status: 0, writeHead(s: number) { this.status = s; }, end() {} };
       const t0 = Date.now();
       await server._put(body(size), res, '/big.bin');
       const secs = (Date.now() - t0) / 1000;
@@ -160,7 +163,7 @@ function body(size) {
       const firstEnd = ev.findIndex((x) => x.t === 'sendFile-end');
       const firstKey = ev[firstEnd].k;
       assert.ok(ev.slice(0, firstEnd).some((x) => x.t === 'part' && x.k !== firstKey), 'next segment streams during finalization');
-      clearTimeout(index._saveTimer);
+      if (index._saveTimer) clearTimeout(index._saveTimer);
       await tg.disconnect();
       console.log(`OK: ${(size / MiB).toFixed(0)} MiB -> ${entry.parts.length} segments, <= ${PART_SIZE / UP_PARTE} parts each (limit ${TG_MAX_PARTS}), finalization overlapped (${secs.toFixed(1)} s simulated)`);
     }
@@ -170,23 +173,23 @@ function body(size) {
     {
       const { tg, stats } = storage({ latency: 0 });
       const index = new IndexStore(path.join(dir, 'b.json'));
-      const deleted = [];
+      const deleted: number[] = [];
       tg.deleteMessages = async (ids) => { deleted.push(...ids); };
       const server = new DriveServer({ index, storage: tg });
-      index.putFile('/keep.bin', { size: 1, parts: [{ msgId: 999, size: 1 }] });
+      index.putFile('/keep.bin', { size: 1, parts: [{ msgId: 999, size: 1 }], mtime: Date.now() });
       const before = index.get('/keep.bin');
       const realSendFile = tg.client.sendFile.bind(tg.client);
       let calls = 0;
       tg.client.sendFile = async (peer, o) => { if (++calls === 2) { await sleep(20); throw new Error('simulated sendMedia failure'); } return realSendFile(peer, o); };
-      const res = { writeHead(s) { this.status = s; }, end() {} };
+      const res = { status: 0, writeHead(s: number) { this.status = s; }, end() {} };
       await assert.rejects(server._put(body(4 * PART_SIZE), res, '/keep.bin'), /simulated sendMedia failure/);
       assert.equal(index.get('/keep.bin'), before, 'existing file untouched');
       assert.deepEqual(deleted, [1], 'only the finalized first segment is deleted');
       assert.ok(stats.sendFiles.length <= 2, 'upload stopped after the failure: ' + stats.sendFiles.length);
       assert.equal(server.active.size, 0);
-      assert.equal(tg._activeUploads, 0);
+      assert.equal(activeUploads(tg), 0);
       assert.equal(tg._upVoando, 0);
-      clearTimeout(index._saveTimer);
+      if (index._saveTimer) clearTimeout(index._saveTimer);
       await tg.disconnect();
       console.log('OK: background segment failure cancels the stream, cleans up and preserves the existing file');
     }
@@ -200,10 +203,10 @@ function body(size) {
     tg.downTimeoutMs = 100;
     let calls = 0, shaken = 0;
     const sender = { isReconnecting: false, _reconnect: async () => { shaken++; } };
-    tg.client.getSender = async () => sender;
-    tg.client.invokeWithSender = async () => (++calls === 1 ? new Promise(() => {}) : { bytes: Buffer.from('ok') });
+    tg.client.getSender = (async () => sender) as unknown as typeof tg.client.getSender;
+    tg.client.invokeWithSender = (async () => (++calls === 1 ? new Promise(() => {}) : { bytes: Buffer.from('ok') })) as typeof tg.client.invokeWithSender;
     tg._message = async () => ({});
-    tg._localizacao = () => ({ dcId: 2, loc: {} });
+    tg._localizacao = () => ({ dcId: 2, loc: {} as Api.InputDocumentFileLocation });
     const buf = await tg._getChunk({ msgId: 1 }, 0, {});
     assert.equal(buf.toString(), 'ok');
     assert.equal(calls, 2);
@@ -212,4 +215,4 @@ function body(size) {
   }
 
   console.log('\nUPLOAD PIPELINE TESTS PASSED (simulated Telegram)');
-})().catch((err) => { console.error(err); process.exitCode = 1; });
+});

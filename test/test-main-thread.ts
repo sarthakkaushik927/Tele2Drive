@@ -1,22 +1,21 @@
-'use strict';
 // Main-thread blocking regressions: async/atomic index saves, WebDAV close() with open
 // connections, and async stat in uploadFile. Offline; Telegram is simulated.
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const http = require('node:http');
-const { IndexStore } = require('../src/index-store');
-const { DriveServer } = require('../src/webdav');
-const { TelegramStorage } = require('../src/telegram');
-const { Engine } = require('../src/engine');
+import { assert, executar, sleep } from './helpers.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { IndexStore } from '../src/index-store.js';
+import { DriveServer } from '../src/webdav.js';
+import { TelegramStorage } from '../src/telegram.js';
+import { Engine } from '../src/engine.js';
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const readRev = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).rev;
+const readRev = (f: string): number => (JSON.parse(fs.readFileSync(f, 'utf8')) as { rev: number }).rev;
 
-(async () => {
+executar('main thread', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tele2drive-mainthread-'));
   const realWriteSync = fs.writeFileSync, realWrite = fs.promises.writeFile, realStatSync = fs.statSync;
+  const mutableFs = fs as unknown as { statSync: typeof fs.statSync };
   try {
     // A sync with no selected chats checks for changes but does not bump the index revision.
     {
@@ -38,7 +37,7 @@ const readRev = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).rev;
       let syncWrites = 0;
       fs.writeFileSync = (...a) => { syncWrites++; return realWriteSync(...a); };
       index.mkdir('/one');
-      index.putFile('/one/f.bin', { size: 1, parts: [{ msgId: 1, size: 1 }] });
+      index.putFile('/one/f.bin', { size: 1, parts: [{ msgId: 1, size: 1 }], mtime: Date.now() });
       await sleep(600);
       await index._saveChain;
       fs.writeFileSync = realWriteSync;
@@ -54,8 +53,8 @@ const readRev = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).rev;
       const index = new IndexStore(file);
       let active = 0, maxActive = 0, writes = 0;
       fs.promises.writeFile = async (...a) => { active++; writes++; maxActive = Math.max(maxActive, active); await sleep(30); try { return await realWrite(...a); } finally { active--; } };
-      const waits = [];
-      for (let i = 0; i < 20; i++) { index.mkdir('/d' + i); clearTimeout(index._saveTimer); waits.push(index.saveAsync()); await sleep(5); }
+      const waits: Array<Promise<void>> = [];
+      for (let i = 0; i < 20; i++) { index.mkdir('/d' + i); if (index._saveTimer) clearTimeout(index._saveTimer); waits.push(index.saveAsync()); await sleep(5); }
       await Promise.all(waits);
       fs.promises.writeFile = realWrite;
       assert.equal(maxActive, 1, 'writes never overlap');
@@ -68,11 +67,11 @@ const readRev = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).rev;
     {
       const file = path.join(dir, 'c.json');
       const index = new IndexStore(file);
-      index.mkdir('/x'); clearTimeout(index._saveTimer);
+      index.mkdir('/x'); if (index._saveTimer) clearTimeout(index._saveTimer);
       fs.promises.writeFile = async (...a) => { await sleep(80); return realWrite(...a); };
       const pending = index.saveAsync();       // snapshots the current rev, writes slowly
       await sleep(10);
-      index.mkdir('/y'); clearTimeout(index._saveTimer);
+      index.mkdir('/y'); if (index._saveTimer) clearTimeout(index._saveTimer);
       index.saveNow();                         // shutdown path: synchronous, newer
       const shutdownRev = index.rev;
       assert.equal(readRev(file), shutdownRev, 'saveNow persisted on return');
@@ -107,11 +106,11 @@ const readRev = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).rev;
       const index = new IndexStore(file);
       index.saveNow();
       const before = fs.readFileSync(file, 'utf8');
-      index.mkdir('/z'); clearTimeout(index._saveTimer);
+      index.mkdir('/z'); if (index._saveTimer) clearTimeout(index._saveTimer);
       fs.promises.writeFile = async () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); };
       await index.saveAsync();
       fs.promises.writeFile = realWrite;
-      assert.equal(index.lastSaveError.code, 'ENOSPC');
+      assert.equal((index.lastSaveError as NodeJS.ErrnoException | null)?.code, 'ENOSPC');
       assert.equal(fs.readFileSync(file, 'utf8'), before, 'previous index intact');
       console.log('OK: failed async save keeps the previous index and records the error');
     }
@@ -121,9 +120,9 @@ const readRev = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).rev;
       const index = new IndexStore(path.join(dir, 'e.json'));
       const storage = { novoEnvio: () => ({ async escrever() {}, async concluir() { return { msgId: 1, size: 1 }; }, cancelar() {} }), async deleteMessages() {} };
       const server = new DriveServer({ index, storage, token: 't' });
-      const port = await server.listen(0);
+      const port = Number(await server.listen(0));
       const agent = new http.Agent({ keepAlive: true });
-      await new Promise((res, rej) => http.request({ port, host: '127.0.0.1', method: 'OPTIONS', path: '/', agent, headers: { Authorization: 'Bearer t' } }, (r) => { r.resume(); r.on('end', res); }).on('error', rej).end());
+      await new Promise<void>((res, rej) => http.request({ port, host: '127.0.0.1', method: 'OPTIONS', path: '/', agent, headers: { Authorization: 'Bearer t' } }, (r) => { r.resume(); r.on('end', res); }).on('error', rej).end());
       const stuck = http.request({ port, host: '127.0.0.1', method: 'PUT', path: '/stuck.bin', headers: { Authorization: 'Bearer t', 'Content-Length': 1000 } });
       stuck.on('error', () => {});
       stuck.write(Buffer.alloc(10)); // never finished
@@ -134,7 +133,7 @@ const readRev = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).rev;
       assert.ok(Date.now() - t0 < 1000, 'close() was prompt');
       assert.equal(index.get('/stuck.bin'), null, 'aborted upload not published');
       agent.destroy();
-      clearTimeout(index._saveTimer);
+      if (index._saveTimer) clearTimeout(index._saveTimer);
       console.log('OK: WebDAV close() drops keep-alive and in-flight connections instead of hanging');
     }
 
@@ -143,17 +142,21 @@ const readRev = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).rev;
       const tg = new TelegramStorage({ apiId: 1, apiHash: 'a'.repeat(32), session: '' });
       const local = path.join(dir, 'local.bin');
       fs.writeFileSync(local, Buffer.alloc(1234));
-      tg.peer = {};
-      tg.client.sendFile = async (peer, o) => { assert.equal(o.file.size, 1234); return { id: 7 }; };
-      fs.statSync = () => { throw new Error('statSync must not be used'); };
+      tg.peer = {} as unknown as NonNullable<typeof tg.peer>;
+      tg.client.sendFile = async (_peer, o) => {
+        assert.ok(o.file && typeof o.file === 'object' && 'size' in o.file);
+        assert.equal(o.file.size, 1234);
+        return { id: 7 } as unknown as Awaited<ReturnType<typeof tg.client.sendFile>>;
+      };
+      mutableFs.statSync = () => { throw new Error('statSync must not be used'); };
       const r = await tg.uploadFile(local, 'local.bin', '');
-      fs.statSync = realStatSync;
+      mutableFs.statSync = realStatSync;
       assert.deepEqual(r, { msgId: 7, size: 1234 });
       console.log('OK: uploadFile uses an asynchronous stat');
     }
   } finally {
-    fs.writeFileSync = realWriteSync; fs.promises.writeFile = realWrite; fs.statSync = realStatSync;
+    fs.writeFileSync = realWriteSync; fs.promises.writeFile = realWrite; mutableFs.statSync = realStatSync;
     fs.rmSync(dir, { recursive: true, force: true });
   }
   console.log('\nMAIN-THREAD TESTS PASSED');
-})().catch((err) => { console.error(err); process.exitCode = 1; });
+});

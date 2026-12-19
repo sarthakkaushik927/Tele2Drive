@@ -1,40 +1,44 @@
-'use strict';
 // Pastas = canais privados, com um Telegram falso e o servidor da unidade de verdade (HTTP/WebDAV).
-const assert = require('assert');
-const os = require('os');
-const path = require('path');
-const fs = require('fs');
-const http = require('http');
-const { IndexStore } = require('../src/index-store');
-const { DriveServer } = require('../src/webdav');
-const { Pastas } = require('../src/pastas');
-const { mesclarIndices } = require('../src/sync');
+import { assert, executar, sleep } from './helpers.js';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+import http from 'node:http';
+import { IndexStore } from '../src/index-store.js';
+import { DriveServer } from '../src/webdav.js';
+import { Pastas } from '../src/pastas.js';
+import { mesclarIndices } from '../src/sync.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdpastas-'));
 const agora = () => Math.floor(Date.now() / 1000);
 
+type Ref = { type: 'channel'; id: string; hash: string };
+type Message = { id: number; date: number; message: string; info: { name: string; size: number; mime: string }; data: Buffer };
+type Box = { msgs: Map<number, Message>; n: number };
+type Channel = Box & { id: string; hash: string; title: string };
 class FakeTG {
-  constructor() { this.canais = new Map(); this.prox = 100; this.main = { msgs: new Map(), n: 1 }; this.apagadas = []; this.chamadasCriar = 0; }
-  _box(ref) { return ref ? this.canais.get(String(ref.id)) : this.main; }
-  novoCanal(t) { const id = String(this.prox++); this.canais.set(id, { id, hash: 'h' + id, title: t, msgs: new Map(), n: 1 }); return { type: 'channel', id, hash: 'h' + id }; }
-  postar(ref, nome, dados, legenda, date) { const b = this._box(ref); const id = b.n++; b.msgs.set(id, { id, date: date || agora(), message: legenda || '', info: { name: nome, size: dados.length, mime: '' }, data: dados }); return id; }
-  async criarCanal(t) { this.chamadasCriar++; await new Promise((r) => setTimeout(r, 20)); return this.novoCanal(t); }
-  async renomearCanal(ref, t) { this.canais.get(ref.id).title = t; }
-  async uploadFile(local, name, caption, onP, ref) { const d = fs.readFileSync(local); return { msgId: this.postar(ref, name, d, caption), size: d.length }; }
-  novoEnvio({ nome, ref }) { const ch = []; return { escrever: async (b) => { ch.push(Buffer.from(b)); }, concluir: async (caption) => { const d = Buffer.concat(ch); return { msgId: this.postar(ref, nome, d, caption), size: d.length }; }, cancelar() {} }; }
-  async deleteMessages(ids, ref) { const b = this._box(ref); ids.forEach((i) => { b.msgs.delete(i); this.apagadas.push((ref ? ref.id : 'tdc') + ':' + i); }); }
-  async encaminhar(de, ids, para) { const s = this._box(de), d = this._box(para); return ids.map((i) => { const m = s.msgs.get(i); if (!m) return null; const id = d.n++; d.msgs.set(id, { ...m, id }); return id; }); }
-  async mensagensExistem(ref, ids) { const b = this._box(ref); return ids.map((i) => b.msgs.has(i)); }
-  async canalExiste(ref) { return this.canais.has(String(ref.id)); }
+  canais = new Map<string, Channel>(); prox = 100; main: Box = { msgs: new Map(), n: 1 }; apagadas: string[] = []; chamadasCriar = 0;
+  canal(id: string): Channel { const channel = this.canais.get(id); assert.ok(channel, `Missing test channel ${id}`); return channel; }
+  _box(ref?: Ref | null): Box { return ref ? this.canal(String(ref.id)) : this.main; }
+  novoCanal(t: string): Ref { const id = String(this.prox++); this.canais.set(id, { id, hash: 'h' + id, title: t, msgs: new Map(), n: 1 }); return { type: 'channel', id, hash: 'h' + id }; }
+  postar(ref: Ref | null, nome: string, dados: Buffer, legenda?: string, date?: number) { const b = this._box(ref); const id = b.n++; b.msgs.set(id, { id, date: date || agora(), message: legenda || '', info: { name: nome, size: dados.length, mime: '' }, data: dados }); return id; }
+  async criarCanal(t: string) { this.chamadasCriar++; await sleep(20); return this.novoCanal(t); }
+  async renomearCanal(ref: Ref, t: string) { this.canal(ref.id).title = t; }
+  async uploadFile(local: string, name: string, caption: string, _onP: unknown, ref: Ref | null) { const d = fs.readFileSync(local); return { msgId: this.postar(ref, name, d, caption), size: d.length }; }
+  novoEnvio({ nome, ref }: { nome: string; ref: Ref | null }) { const ch: Buffer[] = []; return { escrever: async (b: Buffer) => { ch.push(Buffer.from(b)); }, concluir: async (caption: string) => { const d = Buffer.concat(ch); return { msgId: this.postar(ref, nome, d, caption), size: d.length }; }, cancelar() {} }; }
+  async deleteMessages(ids: number[], ref: Ref | null) { const b = this._box(ref); ids.forEach((i) => { b.msgs.delete(i); this.apagadas.push((ref ? ref.id : 'tdc') + ':' + i); }); }
+  async encaminhar(de: Ref | null, ids: number[], para: Ref | null) { const s = this._box(de), d = this._box(para); return ids.map((i) => { const m = s.msgs.get(i); if (!m) return null; const id = d.n++; d.msgs.set(id, { ...m, id }); return id; }); }
+  async mensagensExistem(ref: Ref | null, ids: number[]) { const b = this._box(ref); return ids.map((i) => b.msgs.has(i)); }
+  async canalExiste(ref: Ref) { return this.canais.has(String(ref.id)); }
   async meusCanais() { return [...this.canais.values()].map((c) => ({ id: c.id, hash: c.hash, title: c.title })); }
-  async *varrerCanal(ref, minId) { const b = this._box(ref); for (const m of [...b.msgs.values()].reverse()) if (m.id > minId) yield { msg: m, info: m.info }; }
-  async *readRange(pt, s, e) { const m = this._box(pt.chat || null).msgs.get(pt.msgId); if (!m) throw Object.assign(new Error('sumiu'), { code: 'ENOENT' }); yield m.data.subarray(s, e + 1); }
+  async *varrerCanal(ref: Ref, minId: number) { const b = this._box(ref); for (const m of [...b.msgs.values()].reverse()) if (m.id > minId) yield { msg: m, info: m.info }; }
+  async *readRange(pt: { chat?: Ref; msgId: number }, s: number, e: number) { const m = this._box(pt.chat || null).msgs.get(pt.msgId); if (!m) throw Object.assign(new Error('sumiu'), { code: 'ENOENT' }); yield m.data.subarray(s, e + 1); }
 }
 
-function req(port, method, p, body, headers = {}) {
-  return new Promise((resolve, reject) => {
+function req(port: number, method: string, p: string, body?: Buffer | null, headers: Record<string, string> = {}) {
+  return new Promise<{ status: number | undefined; body: Buffer }>((resolve, reject) => {
     const r = http.request({ host: '127.0.0.1', port, method, path: p.split('/').map(encodeURIComponent).join('/'), headers: { Authorization: 'Bearer t', ...headers } }, (res) => {
-      const ch = []; res.on('data', (c) => ch.push(c)); res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(ch) }));
+      const ch: Buffer[] = []; res.on('data', (c: Buffer) => ch.push(c)); res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(ch) }));
     });
     r.on('error', reject);
     if (body) r.write(body);
@@ -42,17 +46,17 @@ function req(port, method, p, body, headers = {}) {
   });
 }
 
-(async () => {
+executar('folders', async () => {
   const tg = new FakeTG();
   const index = new IndexStore(path.join(tmp, 'i.json'));
-  let srv;
-  const engine = { index, tg, log: () => {}, apagarOrfas: (p) => srv._deleteOrphans(p) };
-  const pa = new Pastas(engine);
+  let srv: InstanceType<typeof DriveServer>;
+  const engine = { index, tg, log: () => {}, apagarOrfas: (p: unknown[]) => srv._deleteOrphans(p) };
+  const pa = new Pastas(engine as unknown as ConstructorParameters<typeof Pastas>[0]);
   pa._agendar = () => {}; // no teste chamamos processarPendentes na mão
   srv = new DriveServer({ index, storage: tg, tmpDir: path.join(tmp, 't'), token: 't', log: () => {},
-    ganchos: { canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p) } });
-  const port = await srv.listen(0);
-  const url = (p) => p;
+    ganchos: { canalPara: (p: string) => pa.canalPara(p), aoCriarPasta: (p: string) => pa.aoCriarPasta(p), aoMover: (a: string, b: string, c: boolean) => pa.aoMover(a, b, c), antesDeApagar: (p: string) => pa.antesDeApagar(p) } });
+  const port = Number(await srv.listen(0));
+  const url = (p: string) => p;
 
   // 1) pasta nova na unidade -> canal privado; arquivos vão para o canal da pasta
   assert.strictEqual((await req(port, 'MKCOL', url('/Fotos'))).status, 201);
@@ -108,10 +112,10 @@ function req(port, method, p, body, headers = {}) {
   console.log('OK: canal criado no celular vira pasta sincronizada');
 
   // 6) apagado no celular -> some da pasta; renomeado no celular -> pasta renomeada
-  tg.canais.get(cel.id).msgs.delete(pdfId);
+  tg.canal(cel.id).msgs.delete(pdfId);
   await pa.verificarApagados();
   assert.ok(!index.get('/Meus backup de fotos/nota.pdf'));
-  tg.canais.get(cel.id).title = 'Backup Celular';
+  tg.canal(cel.id).title = 'Backup Celular';
   await pa.detectar();
   assert.ok(index.get('/Backup Celular/praia.jpg'), 'pasta acompanhou o nome do canal');
   console.log('OK: apagar e renomear pelo celular reflete na unidade');
@@ -123,7 +127,7 @@ function req(port, method, p, body, headers = {}) {
   await pa.detectar(); await pa.importar();
   assert.ok(!index.get('/Imagens'), 'pasta tirada não volta sozinha');
   for (const m of canalFotos.msgs.values()) m.date -= 3600; // mensagens antigas (recuperáveis)
-  pa.reativar(pa.lista().find((x) => x.path === '/Imagens').chave);
+  const imagens = pa.lista().find((x) => x.path === '/Imagens'); assert.ok(imagens); pa.reativar(imagens.chave);
   await pa.importar();
   assert.ok(index.get('/Imagens/2024/c.txt'), 'volta no mesmo caminho (subpasta)');
   assert.ok(index.get('/Imagens/a.jpg') && index.get('/Imagens/solto.txt'));
@@ -152,19 +156,19 @@ function req(port, method, p, body, headers = {}) {
   const alvo = tg.novoCanal('Descartavel');
   tg.postar(alvo, 'x.txt', Buffer.from('X'));
   await pa.detectar(); await pa.importar();
-  const chaveAlvo = pa.lista().find((x) => x.path === '/Descartavel').chave;
-  const msgsAntes = tg.canais.get(String(alvo.id)).msgs.size;
+  const alvoEntry = pa.lista().find((x) => x.path === '/Descartavel'); assert.ok(alvoEntry); const chaveAlvo = alvoEntry.chave;
+  const msgsAntes = tg.canal(String(alvo.id)).msgs.size;
   await req(port, 'DELETE', '/Descartavel');
   pa.esquecer(chaveAlvo);
   assert.ok(!pa.lista().some((x) => x.path === '/Descartavel'), 'entrada sai da lista');
-  assert.strictEqual(tg.canais.get(String(alvo.id)).msgs.size, msgsAntes, 'mensagens do canal intactas');
+  assert.strictEqual(tg.canal(String(alvo.id)).msgs.size, msgsAntes, 'mensagens do canal intactas');
   console.log('OK: remover da lista não toca no canal');
 
   // 9) outro computador: as pastas vão junto na mesclagem
   const base = { rev: 1, nodes: [], meta: {} };
   const local = index.toJSON();
   const r = mesclarIndices(base, { rev: 1, nodes: [], meta: {} }, local);
-  assert.ok(Object.values(r.json.meta.pastas).some((e) => e.title === 'Imagens'));
+  assert.ok(Object.values(r.json.meta.pastas as Record<string, { title: string }>).some((e) => e.title === 'Imagens'));
   console.log('OK: pastas-canal vão para os outros computadores');
 
   // 10) reading a root file whose Telegram message was deleted removes it from index + records tombstone
@@ -184,7 +188,7 @@ function req(port, method, p, body, headers = {}) {
   assert.ok(index.get('/TombCh/old.txt'), 'initial import works');
   await req(port, 'DELETE', '/TombCh/old.txt');
   // simulate re-post or lastId reset with an older message than the tombstone
-  tg.canais.get(String(tombCh.id)).msgs.set(oldMsgId, { id: oldMsgId, date: agora() - 60, message: '', info: { name: 'old.txt', size: 3, mime: '' }, data: Buffer.from('OLD') });
+  tg.canal(String(tombCh.id)).msgs.set(oldMsgId, { id: oldMsgId, date: agora() - 60, message: '', info: { name: 'old.txt', size: 3, mime: '' }, data: Buffer.from('OLD') });
   pa.entrada('/TombCh').lastId = 0;
   await pa.importar();
   assert.ok(!index.get('/TombCh/old.txt'), 'importar skips file blocked by newer tombstone');
@@ -194,11 +198,11 @@ function req(port, method, p, body, headers = {}) {
   {
     const countIndex = new IndexStore(path.join(tmp, 'counts.json'));
     countIndex.meta.pastas = { '/a': { path: '/A', title: 'A' }, '/a/nested': { path: '/A/Nested', title: 'Nested' }, '/ab': { path: '/AB', title: 'AB', off: true } };
-    countIndex.mkdirp('/A/Nested'); countIndex.mkdirp('/AB');
-    countIndex.putFile('/A/one.txt', { size: 1, parts: [] });
-    countIndex.putFile('/a/Nested/two.txt', { size: 1, parts: [] });
-    countIndex.putFile('/AB/three.txt', { size: 1, parts: [] });
-    const counts = new Pastas({ index: countIndex }).lista();
+    countIndex.mkdirp('/A/Nested', true); countIndex.mkdirp('/AB', true);
+    countIndex.putFile('/A/one.txt', { size: 1, parts: [], mtime: Date.now() });
+    countIndex.putFile('/a/Nested/two.txt', { size: 1, parts: [], mtime: Date.now() });
+    countIndex.putFile('/AB/three.txt', { size: 1, parts: [], mtime: Date.now() });
+    const counts = new Pastas({ index: countIndex } as unknown as ConstructorParameters<typeof Pastas>[0]).lista();
     assert.deepStrictEqual(Object.fromEntries(counts.map((e) => [e.chave, e.arquivos])), { '/a': 2, '/a/nested': 1, '/ab': 0 });
     countIndex.saveNow();
     console.log('OK: folder counts include nested files and exclude disabled folders');
@@ -206,6 +210,4 @@ function req(port, method, p, body, headers = {}) {
 
   await srv.close();
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log('TUDO OK');
-  process.exit(0);
-})().catch((e) => { console.error('FALHOU:', e); process.exit(1); });
+});

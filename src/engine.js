@@ -47,6 +47,8 @@ class Engine {
    * @param {string} o.rclonePath
    * @param {(cfg:object)=>void} o.saveConfig  persiste config (segredos já cifrados pelo main)
    * @param {object} o.config   config atual {apiId, apiHash, session, channel, letter, cacheSizeGB, lastBackupMsgId}
+   * @param {(line: string) => void} [o.log]
+   * @param {(state: object) => void} [o.onState]
    */
   constructor({ dataDir, rclonePath, config, saveConfig, log, onState }) {
     this.dataDir = dataDir;

@@ -1,78 +1,84 @@
-'use strict';
 // Envio direto (sem arquivo temporário) e criptografia opcional, com o Telegram simulado no nível do protocolo.
-const assert = require('assert');
-const os = require('os');
-const path = require('path');
-const fs = require('fs');
-const http = require('http');
-const crypto = require('crypto');
-const { Api } = require('telegram');
-const { TelegramStorage } = require('../src/telegram');
-const { IndexStore } = require('../src/index-store');
-const { DriveServer } = require('../src/webdav');
-const cifra = require('../src/cifra');
-const { mesclarIndices } = require('../src/sync');
+import { assert, executar, sleep } from './helpers.js';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { Api } from 'telegram';
+import { TelegramStorage } from '../src/telegram.js';
+import { IndexStore } from '../src/index-store.js';
+import { DriveServer } from '../src/webdav.js';
+import * as cifra from '../src/cifra.js';
+import { mesclarIndices } from '../src/sync.js';
+import { limparCacheAntigo } from '../src/mount.js';
 
 const MB = 1024 * 1024;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
+type Tg = InstanceType<typeof TelegramStorage>;
+type Message = { id: number; dados: Buffer; nome: string; legenda: string; grande: boolean };
 
 /** Telegram falso: guarda os pedaços recebidos (SaveFilePart/SaveBigFilePart) e monta o arquivo no sendFile. */
-function telegramFalso(tg) {
-  const arquivos = new Map(); // fileId -> Map(parte -> bytes)
-  const totais = new Map();
-  const msgs = new Map();
+function telegramFalso(tg: Tg) {
+  const arquivos = new Map<string, Map<number, Buffer>>(); // fileId -> Map(parte -> bytes)
+  const totais = new Map<string, number>();
+  const msgs = new Map<number, Message>();
   let n = 1, simult = 0;
-  const reg = { maxSimult: 0, chamadas: [], msgs };
+  const message = (id: number) => { const m = msgs.get(id); assert.ok(m); return m; };
+  const reg = { maxSimult: 0, chamadas: [] as Array<{grande: boolean; parte: number; total: number | null; tam: number}>, msgs, message };
   const sender = {
-    async send(req) {
+    async send(req: Api.upload.SaveFilePart | Api.upload.SaveBigFilePart) {
       simult++; reg.maxSimult = Math.max(reg.maxSimult, simult);
       await sleep(2);
       simult--;
       const k = req.fileId.toString();
       if (!arquivos.has(k)) arquivos.set(k, new Map());
-      arquivos.get(k).set(req.filePart, Buffer.from(req.bytes));
+      arquivos.get(k)?.set(req.filePart, Buffer.from(req.bytes));
       const grande = req instanceof Api.upload.SaveBigFilePart;
       reg.chamadas.push({ grande, parte: req.filePart, total: grande ? req.fileTotalParts : null, tam: req.bytes.length });
       if (grande) totais.set(k, req.fileTotalParts);
       return true;
     },
   };
-  tg.client.getSender = async () => sender;
-  tg.client.sendFile = async (peer, o) => {
-    const f = o.file, k = f.id.toString();
+  tg.client.getSender = (async () => sender) as unknown as typeof tg.client.getSender;
+  tg.client.sendFile = async (_peer, o) => {
+    const f = o.file; assert.ok(f instanceof Api.InputFile || f instanceof Api.InputFileBig);
+    const k = f.id.toString();
     const partes = arquivos.get(k);
+    assert.ok(partes);
     assert.strictEqual(partes.size, f.parts, 'número de partes confere');
     if (f instanceof Api.InputFileBig) assert.strictEqual(totais.get(k), f.parts, 'o último pedaço grande leva o total certo');
-    const dados = Buffer.concat([...Array(f.parts).keys()].map((i) => partes.get(i)));
+    const dados = Buffer.concat([...Array(f.parts).keys()].map((i) => { const p = partes.get(i); assert.ok(p); return p; }));
     const id = n++;
-    msgs.set(id, { id, dados, nome: o.attributes[0].fileName, legenda: o.caption, grande: f instanceof Api.InputFileBig });
-    return { id };
+    const attribute = o.attributes?.[0]; assert.ok(attribute instanceof Api.DocumentAttributeFilename);
+    assert.equal(typeof o.caption, 'string');
+    msgs.set(id, { id, dados, nome: attribute.fileName, legenda: o.caption as string, grande: f instanceof Api.InputFileBig });
+    return { id } as unknown as Awaited<ReturnType<typeof tg.client.sendFile>>;
   };
-  tg._getChunk = async (part, offset) => msgs.get(part.msgId).dados.subarray(offset, offset + MB);
-  tg.peer = {};
+  tg._getChunk = async (part, offset) => message(part.msgId).dados.subarray(offset, offset + MB);
+  tg.peer = {} as unknown as NonNullable<typeof tg.peer>;
   return reg;
 }
 
-function put(port, p, body, chunked) {
-  return new Promise((resolve, reject) => {
-    const headers = { Authorization: 'Bearer t' };
+function put(port: number, p: string, body: Buffer, chunked = false) {
+  return new Promise<number | undefined>((resolve, reject) => {
+    const headers: http.OutgoingHttpHeaders = { Authorization: 'Bearer t' };
     if (!chunked) headers['Content-Length'] = body.length;
     const r = http.request({ host: '127.0.0.1', port, method: 'PUT', path: p, headers }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
     r.on('error', reject);
     (async () => { for (let o = 0; o < body.length; o += 300 * 1024) { r.write(body.subarray(o, o + 300 * 1024)); await sleep(1); } r.end(); })();
   });
 }
-function get(port, p, range) {
-  return new Promise((resolve, reject) => {
+function get(port: number, p: string, range?: string) {
+  return new Promise<{ status: number | undefined; body: Buffer }>((resolve, reject) => {
     const r = http.request({ host: '127.0.0.1', port, method: 'GET', path: p, headers: { Authorization: 'Bearer t', ...(range ? { Range: range } : {}) } }, (res) => {
-      const ch = []; res.on('data', (c) => ch.push(c)); res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(ch) }));
+      const ch: Buffer[] = []; res.on('data', (c: Buffer) => ch.push(c)); res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(ch) }));
     });
     r.on('error', reject); r.end();
   });
 }
 
-(async () => {
+const activeUploads = (tg: object) => (tg as { _activeUploads: number })._activeUploads;
+executar('upload encryption', async () => {
   // ---------- cofre da chave ----------
   const { chave, cofre } = cifra.criarCofre('senha-secreta');
   assert.ok(cifra.abrirCofre(cofre, 'senha-secreta').equals(chave));
@@ -93,38 +99,38 @@ function get(port, p, range) {
   const tg = new TelegramStorage({ apiId: 1, apiHash: 'a'.repeat(32), session: '' });
   // Invalid part parameters are permanent: fail immediately and free the upload slot.
   let failedAttempts = 0;
-  tg.client.getSender = async () => ({ send: async () => {
+  tg.client.getSender = (async () => ({ send: async () => {
     failedAttempts++;
     throw Object.assign(new Error('FILE_PARTS_INVALID'), { errorMessage: 'FILE_PARTS_INVALID' });
-  } });
-  const bad = tg.novoEnvio({ nome: 'bad.bin', tamanho: 1 });
+  } })) as unknown as typeof tg.client.getSender;
+  const bad = tg.novoEnvio({ nome: 'bad.bin', tamanho: 1, cifrar: undefined, ref: undefined, onProgress: undefined });
   await bad.escrever(Buffer.from([1]));
   await assert.rejects(bad.concluir(''), /FILE_PARTS_INVALID/);
   assert.strictEqual(failedAttempts, 1);
-  assert.strictEqual(tg._activeUploads, 0);
+  assert.strictEqual(activeUploads(tg), 0);
 
   // A false acknowledgement is not a successful upload. Retry it and account for
   // progress only once after Telegram actually accepts the part.
   let attempts = 0, progress = 0;
-  tg.client.getSender = async () => ({ send: async () => ++attempts > 1 });
-  tg.client.sendFile = async () => ({ id: 1 });
-  const retried = tg.novoEnvio({ nome: 'retry.bin', tamanho: 1, onProgress: (n) => { progress = n; } });
+  tg.client.getSender = (async () => ({ send: async () => ++attempts > 1 })) as unknown as typeof tg.client.getSender;
+  tg.client.sendFile = async () => ({ id: 1 } as unknown as Awaited<ReturnType<typeof tg.client.sendFile>>);
+  const retried = tg.novoEnvio({ nome: 'retry.bin', tamanho: 1, cifrar: undefined, ref: undefined, onProgress: (n: number) => { progress = n; } });
   await retried.escrever(Buffer.from([1]));
   assert.strictEqual((await retried.concluir('')).size, 1);
   assert.strictEqual(attempts, 2);
   assert.strictEqual(progress, 1);
-  assert.strictEqual(tg._activeUploads, 0);
+  assert.strictEqual(activeUploads(tg), 0);
   console.log('OK: upload retry, acknowledgement and cancellation accounting');
   const reg = telegramFalso(tg);
   const index = new IndexStore(path.join(tmp, 'indice.json'));
-  let chaveAtiva = null;
+  let chaveAtiva: Buffer | null = null;
   const server = new DriveServer({ index, storage: tg, token: 't', ganchos: { chaveCifra: () => chaveAtiva, podeAbrirCifrado: () => !!tg.chave } });
-  const port = await server.listen(0);
+  const port = Number(await server.listen(0));
 
   const pequeno = crypto.randomBytes(700 * 1024 + 5);
   assert.strictEqual(await put(port, '/pequeno.bin', pequeno), 201);
   let n = index.get('/pequeno.bin');
-  let m = reg.msgs.get(n.parts[0].msgId);
+  let m = reg.message(n.parts[0].msgId);
   assert.ok(m.dados.equals(pequeno) && !m.grande && m.nome === 'pequeno.bin' && m.legenda === '📁 /pequeno.bin');
   console.log('OK: arquivo pequeno (envio simples)');
 
@@ -132,7 +138,7 @@ function get(port, p, range) {
   const grande = crypto.randomBytes(23 * MB + 12345);
   assert.strictEqual(await put(port, '/grande.bin', grande), 201);
   n = index.get('/grande.bin');
-  m = reg.msgs.get(n.parts[0].msgId);
+  m = reg.message(n.parts[0].msgId);
   assert.ok(m.dados.equals(grande) && m.grande, 'arquivo grande chegou igual');
   assert.ok(reg.chamadas.every((x) => x.total === Math.ceil(grande.length / (512 * 1024))), 'com tamanho conhecido o total vai certo desde o 1º pedaço');
   assert.ok(reg.maxSimult > 1 && reg.maxSimult <= 6, 'pedaços em paralelo: ' + reg.maxSimult);
@@ -144,13 +150,13 @@ function get(port, p, range) {
   const semTam = crypto.randomBytes(12 * MB + 999);
   assert.strictEqual(await put(port, '/sem-tamanho.bin', semTam, true), 201);
   n = index.get('/sem-tamanho.bin');
-  m = reg.msgs.get(n.parts[0].msgId);
+  m = reg.message(n.parts[0].msgId);
   assert.ok(m.dados.equals(semTam) && m.grande && n.size === semTam.length);
   const ult = reg.chamadas[reg.chamadas.length - 1];
   assert.ok(reg.chamadas.slice(0, -1).every((x) => x.total === -1) && ult.total === reg.chamadas.length, 'sem tamanho: -1 até o último pedaço, que leva o total');
   const semTamPeq = crypto.randomBytes(3 * MB);
   assert.strictEqual(await put(port, '/sem-tamanho-peq.bin', semTamPeq, true), 201);
-  assert.ok(reg.msgs.get(index.get('/sem-tamanho-peq.bin').parts[0].msgId).dados.equals(semTamPeq));
+  assert.ok(reg.message(index.get('/sem-tamanho-peq.bin').parts[0].msgId).dados.equals(semTamPeq));
   console.log('OK: envio sem tamanho informado (chunked), grande e pequeno');
 
   // ---------- criptografia ligada ----------
@@ -160,7 +166,7 @@ function get(port, p, range) {
   assert.strictEqual(await put(port, '/Pasta/segredo.pdf', segredo), 201);
   assert.ok(index.get('/Pasta'), 'missing parent folder created automatically');
   n = index.get('/Pasta/segredo.pdf');
-  m = reg.msgs.get(n.parts[0].msgId);
+  m = reg.message(n.parts[0].msgId);
   assert.ok(n.parts[0].cx, 'parte marcada como cifrada');
   assert.ok(!m.dados.equals(segredo) && !m.dados.includes(Buffer.from('segredo')), 'o Telegram recebeu bytes embaralhados');
   assert.ok(/^[0-9a-f]{16}\.tdc$/.test(m.nome) && !m.legenda.includes('segredo') && m.legenda.startsWith('🔒'), 'nome e legenda no Telegram não revelam o arquivo');
@@ -187,9 +193,8 @@ function get(port, p, range) {
   assert.ok(!fs.existsSync(path.join(tmp, 'temp')), 'nada de pasta temporária');
 
   // ---------- limpeza do cache antigo do rclone (versões anteriores enchiam o C:) ----------
-  const { limparCacheAntigo } = require('../src/mount');
   const cd = path.join(tmp, 'cache');
-  const criar = (pasta, dirty) => {
+  const criar = (pasta: string, dirty: boolean) => {
     fs.mkdirSync(path.join(cd, 'vfs', pasta, 'Fotos'), { recursive: true });
     fs.mkdirSync(path.join(cd, 'vfsMeta', pasta, 'Fotos'), { recursive: true });
     fs.writeFileSync(path.join(cd, 'vfs', pasta, 'Fotos', 'a.jpg'), Buffer.alloc(300000));
@@ -204,5 +209,4 @@ function get(port, p, range) {
   assert.ok(fs.existsSync(path.join(cd, 'vfs', '：webdav{ATUAL}')), 'a pasta da montagem atual fica');
   console.log('OK: cache antigo do rclone é apagado (menos envios pendentes e a montagem atual)');
   console.log('\nTODOS OS TESTES PASSARAM');
-  process.exit(0);
-})().catch((e) => { console.error('FALHOU:', e); process.exit(1); });
+});

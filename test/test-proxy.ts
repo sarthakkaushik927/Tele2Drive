@@ -1,18 +1,21 @@
-'use strict';
 // Proxy settings (#10 MTProto, #11 SOCKS5): parsing/validation, and that the GramJS client and
 // the dedicated upload connections receive the proxy. Offline: no proxy or Telegram is contacted.
-const assert = require('node:assert/strict');
-const { normalizeProxy, parseProxyLink, normalizeSecret, describeProxy, FAKE_TLS_MSG } = require('../src/proxy');
-const { TelegramStorage, sistemaOperacional, validarChave } = require('../src/telegram');
-const { ConnectionTCPMTProxyAbridged } = require('telegram/network/connection/TCPMTProxy');
-const { ConnectionTCPFull } = require('telegram/network/connection/TCPFull');
+import { assert, executar } from './helpers.js';
+import { normalizeProxy, parseProxyLink, normalizeSecret, describeProxy, FAKE_TLS_MSG } from '../src/proxy.js';
+import { TelegramStorage, sistemaOperacional, validarChave } from '../src/telegram.js';
+import { ConnectionTCPMTProxyAbridged } from 'telegram/network/connection/TCPMTProxy.js';
+import { ConnectionTCPFull } from 'telegram/network/connection/TCPFull.js';
 
 const HEX = '0123456789abcdef0123456789abcdef';           // 16 bytes
 const B64URL = Buffer.from(HEX, 'hex').toString('base64url');
 const DD = 'dd' + HEX;
 const EE = 'ee' + HEX + Buffer.from('example.com').toString('hex');
 
-(async () => {
+type ProxySnapshot = { ip: string; port: number; secret?: string; socksType?: number; username?: string; password?: string; timeout?: number; MTProxy?: boolean };
+// GramJS does not expose its configured proxy publicly. Inspect the protected fields only in this offline test.
+const proxyOf = (tg: { client: object }) => (tg.client as unknown as { _proxy?: ProxySnapshot })._proxy;
+
+executar('proxy', async () => {
   // ---------- normalizeProxy ----------
   assert.equal(normalizeProxy(undefined), undefined);
   assert.equal(normalizeProxy(null), undefined);
@@ -23,7 +26,7 @@ const EE = 'ee' + HEX + Buffer.from('example.com').toString('hex');
   assert.deepEqual(normalizeProxy({ type: 'socks5', host: '[::1]', port: 9050 }), { ip: '::1', port: 9050, socksType: 5, timeout: 10 });
   assert.deepEqual(normalizeProxy({ type: 'mtproto', host: 'mt.example.org', port: 443, secret: HEX.toUpperCase() }),
     { ip: 'mt.example.org', port: 443, secret: HEX, MTProxy: true, timeout: 10 });
-  for (const bad of [
+  const invalid: Array<[unknown, RegExp]> = [
     [{ type: 'socks5', host: '', port: 1080 }, /server is required/],
     [{ type: 'socks5', host: 'bad host', port: 1080 }, /Invalid proxy server/],
     [{ type: 'socks5', host: 'h', port: 0 }, /between 1 and 65535/],
@@ -36,7 +39,8 @@ const EE = 'ee' + HEX + Buffer.from('example.com').toString('hex');
     [{ type: 'mtproto', host: 'h', port: 443, secret: EE }, new RegExp(FAKE_TLS_MSG.replace(/[()]/g, '\\$&'))],
     [{ type: 'http', host: 'h', port: 8080 }, /Unknown proxy type/],
     ['socks5://h:1', /Invalid proxy settings/],
-  ]) assert.throws(() => normalizeProxy(bad[0]), (e) => e.code === 'EPROXY' && bad[1].test(e.message), JSON.stringify(bad[0]));
+  ];
+  for (const [input, message] of invalid) assert.throws(() => normalizeProxy(input), (e: unknown) => e instanceof Error && 'code' in e && e.code === 'EPROXY' && message.test(e.message), JSON.stringify(input));
   console.log('OK: proxy settings validation (SOCKS5 with/without login, IPv6, MTProto, invalid input)');
 
   // ---------- secrets ----------
@@ -80,40 +84,40 @@ const EE = 'ee' + HEX + Buffer.from('example.com').toString('hex');
   // ---------- client and upload pool receive the proxy ----------
   const base = { apiId: 1, apiHash: 'a'.repeat(32), session: '' };
   const direct = new TelegramStorage(base);
-  assert.equal(direct.client._proxy, undefined);
+  assert.equal(proxyOf(direct), undefined);
   assert.equal(direct.client._connection, ConnectionTCPFull);
   assert.equal(direct.client._initRequest.systemVersion, sistemaOperacional());
 
   const socks = new TelegramStorage({ ...base, proxy: { type: 'socks5', host: '127.0.0.1', port: 1080, username: 'u', password: 'p' } });
-  assert.deepEqual(socks.client._proxy, { ip: '127.0.0.1', port: 1080, socksType: 5, timeout: 10, username: 'u', password: 'p' });
+  assert.deepEqual(proxyOf(socks), { ip: '127.0.0.1', port: 1080, socksType: 5, timeout: 10, username: 'u', password: 'p' });
 
   const mt = new TelegramStorage({ ...base, proxy: { type: 'mtproto', host: 'mt.example.org', port: 443, secret: B64URL } });
-  assert.equal(mt.client._proxy.secret, HEX);
+  assert.equal(proxyOf(mt)?.secret, HEX);
   assert.equal(mt.client._connection, ConnectionTCPMTProxyAbridged, 'MTProto proxy switches the connection class');
-  assert.equal(mt.client._initRequest.proxy.address, 'mt.example.org', 'initConnection announces the proxy');
+  assert.equal(mt.client._initRequest.proxy?.address, 'mt.example.org', 'initConnection announces the proxy');
 
   // Already-normalized GramJS form is accepted too.
   const g = new TelegramStorage({ ...base, proxy: { ip: '127.0.0.1', port: 9050, socksType: 5 } });
-  assert.equal(g.client._proxy.port, 9050);
+  assert.equal(proxyOf(g)?.port, 9050);
   assert.throws(() => new TelegramStorage({ ...base, proxy: { type: 'mtproto', host: 'h', port: 1, secret: EE } }), { message: FAKE_TLS_MSG });
 
   // Dedicated upload connections are built from the client's connection class + proxy.
-  for (const [tg, cls, label] of [[socks, ConnectionTCPFull, 'SOCKS5'], [mt, ConnectionTCPMTProxyAbridged, 'MTProto']]) {
-    const conns = [];
+  for (const [tg, cls, label] of [[socks, ConnectionTCPFull, 'SOCKS5'], [mt, ConnectionTCPMTProxyAbridged, 'MTProto']] as const) {
+    const conns: Array<ConnectionTCPFull | ConnectionTCPMTProxyAbridged> = [];
     tg.client.session.setDC(2, '149.154.167.50', 443);
-    tg.client.getDC = async () => ({ ipAddress: '149.154.167.50', port: 443 });
+    tg.client.getDC = async () => ({ id: 2, ipAddress: '149.154.167.50', port: 443 });
     tg.client._createExportedSender = () => ({
-      async connect(conn) { conns.push(conn); return true; },
+      async connect(conn: ConnectionTCPFull | ConnectionTCPMTProxyAbridged) { conns.push(conn); return true; },
       isConnected: () => true, async disconnect() {},
-    });
+    }) as unknown as ReturnType<typeof tg.client._createExportedSender>;
     const { sender } = await tg._senderEnvio(0);
     assert.ok(sender);
     assert.equal(conns.length, 1);
     const conn = conns[0];
     assert.ok(conn instanceof cls, `${label}: upload connection uses ${cls.name}`);
-    assert.deepEqual(conn._proxy, tg.client._proxy, `${label}: upload connection carries the proxy`);
-    if (label === 'SOCKS5') assert.deepEqual(conn.socket.proxy, tg.client._proxy, 'socket will dial through SOCKS5');
-    else assert.equal(conn._secret.toString('hex'), HEX, 'MTProxy secret reaches the connection');
+    assert.deepEqual(conn._proxy, proxyOf(tg), `${label}: upload connection carries the proxy`);
+    if (label === 'SOCKS5') assert.deepEqual((conn.socket as unknown as { proxy?: ProxySnapshot }).proxy, proxyOf(tg), 'socket will dial through SOCKS5');
+    else assert.equal((conn as unknown as { _secret: Buffer })._secret.toString('hex'), HEX, 'MTProxy secret reaches the connection');
     tg._fecharPoolEnvio();
   }
   console.log('OK: TelegramClient and every dedicated upload connection receive the proxy');
@@ -124,4 +128,4 @@ const EE = 'ee' + HEX + Buffer.from('example.com').toString('hex');
   console.log('OK: validarChave accepts a proxy and rejects invalid ones before connecting');
 
   console.log('\nPROXY TESTS PASSED');
-})().catch((err) => { console.error(err); process.exitCode = 1; });
+});
