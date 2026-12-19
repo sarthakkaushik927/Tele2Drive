@@ -54,6 +54,24 @@ from [my.telegram.org](https://my.telegram.org) (*API development tools*) — se
 Requirements: Windows 10/11 x64, macOS with macFUSE, or Linux x64 with FUSE, plus a Telegram account.
 The packages are unsigned. macOS and Linux support is experimental until real-device mounting and upload tests pass.
 
+### macOS and Linux prerequisites (experimental)
+
+macOS and Linux support has passed automated checks only. It has not yet been verified on real devices.
+
+- **Mount folder:** the drive appears at `~/Tele2Drive`, which must be an empty folder (it is created if missing).
+  If a previous run crashed and left a dead mount there, Tele2Drive tries to detach it
+  (`fusermount3 -uz`, `fusermount -uz`, `umount -l` on Linux; `umount`, `diskutil unmount force` on macOS).
+- **macOS:** install [macFUSE](https://macfuse.github.io), then allow its system extension in
+  System Settings › Privacy & Security (Apple silicon may require enabling kernel extensions in
+  Recovery mode first) and restart.
+- **Linux, mounting:** rclone needs FUSE 3: install `fuse3` (`sudo apt install fuse3`,
+  `sudo dnf install fuse3`, `sudo pacman -S fuse3`).
+- **Linux, running the AppImage:** AppImages need FUSE 2. On Ubuntu 22.04 and later install
+  `libfuse2` (`libfuse2t64` on 24.04); this does not replace `fuse3`.
+- **Ubuntu 24.04 and later:** AppArmor restricts unprivileged user namespaces, so Electron's sandbox
+  can fail to start the AppImage. Prefer an AppArmor profile for the AppImage. Running it with
+  `--no-sandbox` works, but it turns off Chromium's sandbox, so use it only as a temporary workaround.
+
 ## Features
 
 - **Easy sign-in:** QR code (default) or phone number, with two-step verification support.
@@ -251,6 +269,9 @@ drive's files itself, and a synchronous call freezes everything. Use `fs.promise
 - **Session encrypted by Windows** (DPAPI, through Electron's `safeStorage`), with a backup copy of
   the config file. Lost the PC? End the session on your phone under Settings › Devices.
 - **Optional file encryption** with your own password: not even Telegram can open the contents.
+  While encryption is on, the local drive cache keeps no read copies and drops uploaded files after
+  about a minute. Files still waiting to upload stay **unencrypted** in the local cache until they are
+  sent: use full-disk encryption (BitLocker, FileVault or LUKS) to protect them.
 - **The program never asks for your account password**, only the Telegram code or the two-step
   password if you have one.
 - **No telemetry**, no third-party server in the middle: your PC talks straight to Telegram.

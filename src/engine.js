@@ -212,6 +212,7 @@ class Engine {
     this.saveConfig(this.config);
     this.log('Encryption on: the next uploaded files are encrypted.');
     this._emit();
+    this._ajustarCacheCifra().catch((e) => this.log('Could not remount for encryption:', e.message));
     return this._cifraInfo();
   }
 
@@ -230,7 +231,41 @@ class Engine {
     this.saveConfig(this.config);
     this.log('Encryption password accepted: the encrypted files open on this computer now.');
     this._emit();
+    this._ajustarCacheCifra().catch((e) => this.log('Could not remount for encryption:', e.message));
     return this._cifraInfo();
+  }
+
+  /**
+   * Local cache policy for encryption (#12): whenever the encryption key is loaded on this
+   * computer, the rclone cache must not keep plaintext copies of drive files longer than needed
+   * (writes-only cache, clean copies evicted after ~1 min). Files still waiting to upload stay in
+   * the cache unencrypted until they are sent; that needs OS disk encryption to protect.
+   */
+  _cacheProtegido() { return !!(this.tg && this.tg.chave); }
+
+  _enviando() { return !!this.server && [...this.server.active.values()].some((a) => a.type === 'enviando'); }
+
+  /**
+   * Remounts when the encryption cache policy changed while mounted. Deferred while uploads are
+   * running (rechecked by the change-check timer). Returns false | 'depois' | true.
+   */
+  async _ajustarCacheCifra() {
+    if (this._remontandoCifra || this._encerrado) return false;
+    if (this.mounter.mode !== 'rclone' || !this.mounter.letter) { this._remontarCifra = false; return false; }
+    if (!!this.mounter.cifrado === this._cacheProtegido()) { this._remontarCifra = false; return false; }
+    if (this._enviando()) {
+      if (!this._remontarCifra) this.log('The drive switches to the encrypted cache settings after the current uploads finish.');
+      this._remontarCifra = true;
+      return 'depois';
+    }
+    this._remontarCifra = false;
+    this._remontandoCifra = true;
+    try {
+      const L = this.mounter.letter;
+      await this.unmount();
+      await this.mount(L);
+      return true;
+    } finally { this._remontandoCifra = false; }
   }
 
   trocarSenhaCifra(atual, nova) {
@@ -587,7 +622,9 @@ class Engine {
     this._pararTimers();
     this._parando = false;
     this._tBusca = setInterval(() => {
-      if (this._sync || this._encerrado) return;
+      if (this._encerrado) return;
+      if (this._remontarCifra) this._ajustarCacheCifra().catch((e) => this.log('Could not remount for encryption:', e.message));
+      if (this._sync) return;
       if (Date.now() - (this._ultimaBusca || 0) < (this.segundoPlano ? BUSCA_BG_MS : BUSCA_FG_MS) - 1000) return;
       this.buscarMudancas().catch((e) => this.log('Change check failed:', e.message));
     }, BUSCA_FG_MS);
@@ -679,7 +716,7 @@ class Engine {
       const pref = this.config.letter || 'T';
       if (!livres.includes(pref) && livres.length) { this.config.letter = livres.includes('T') ? 'T' : livres[livres.length - 1]; this.saveConfig(this.config); }
     }
-    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: this.config.volumeLabel || 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache', userId: this.user?.id, channelId: this.config.channel?.id });
+    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: this.config.volumeLabel || 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache', userId: this.user?.id, channelId: this.config.channel?.id, cifrado: this._cacheProtegido() });
     this.status = 'montado';
     if (process.platform === 'win32' && r.mode === 'rclone' && this.config.miniaturas === true) this.miniaturas.iniciar();
     this._limparDisco(r.mode === 'rclone');

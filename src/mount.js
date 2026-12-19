@@ -42,6 +42,37 @@ function winfspInstalled({ fresh = false } = {}) {
   return ok;
 }
 
+/** Commands that detach a FUSE mount, tried in order (macOS/Linux). Lazy so a busy mount still goes. */
+function fuseUnmountCommands(target, platform = process.platform) {
+  if (platform === 'darwin') return [['umount', [target]], ['diskutil', ['unmount', 'force', target]]];
+  return [['fusermount3', ['-uz', target]], ['fusermount', ['-uz', target]], ['umount', ['-l', target]]];
+}
+
+/** Detaches a FUSE mount left by a killed or crashed rclone. Returns true when a command succeeded. */
+async function forceUnmount(target, { run = runCmd, platform = process.platform } = {}) {
+  for (const [cmd, args] of fuseUnmountCommands(target, platform)) {
+    const r = await run(cmd, args, 10000);
+    if (r.ok) return true;
+  }
+  return false;
+}
+
+/** Missing FUSE prerequisite on macOS/Linux, as a user-facing message, or null when present. */
+// `which` is not installed on every distribution (minimal Fedora/Arch images), so the helper
+// binaries are looked up on PATH directly.
+async function fuseProblem({ platform = process.platform, exists = (p) => fs.promises.access(p).then(() => true, () => false), envPath = process.env.PATH || '' } = {}) {
+  if (platform === 'darwin') {
+    for (const p of ['/Library/Filesystems/macfuse.fs', '/usr/local/lib/libfuse.2.dylib', '/usr/local/lib/libfuse-t.dylib']) if (await exists(p)) return null;
+    return 'macFUSE is not installed. Install it from https://macfuse.github.io, allow its system extension, then mount again.';
+  }
+  if (platform === 'linux') {
+    const dirs = [...new Set([...envPath.split(':').filter(Boolean), '/usr/bin', '/bin', '/usr/local/bin', '/usr/sbin', '/sbin'])];
+    for (const cmd of ['fusermount3', 'fusermount']) for (const d of dirs) if (await exists(path.posix.join(d, cmd))) return null;
+    return 'FUSE is not installed. Install the fuse3 package (for example: sudo apt install fuse3), then mount again.';
+  }
+  return null;
+}
+
 /** Runs a short helper command and always settles, killing it after `ms`. */
 function runCmd(cmd, args, ms = 10000) {
   return new Promise((resolve) => {
@@ -179,30 +210,48 @@ class Mounter {
 
   hasRclone() { return fs.existsSync(this.rclonePath); }
 
-  async mount({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId }) {
+  async mount({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, cifrado }) {
     letter = String(letter || 'T').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'T';
     // Never mistake our own running rclone (a remount without unmount) for a leftover.
     if (!this.proc) await killStaleRclone(this.pidFile, { log: this.log });
     if (!isWindows) {
       if (!this.hasRclone()) throw new Error('The bundled rclone binary is missing.');
+      const problem = await fuseProblem();
+      if (problem) throw new Error(problem);
       const target = mountPath(letter);
-      await fs.promises.mkdir(target, { recursive: true });
-      const stat = await fs.promises.lstat(target);
-      if (!stat.isDirectory() || (await fs.promises.readdir(target)).length) {
+      // A crashed rclone leaves a dead FUSE mount (ENOTCONN on access, or a different device
+      // than its parent). Detach it once instead of failing every mount until reboot.
+      const inspect = async () => {
+        await fs.promises.mkdir(target, { recursive: true });
+        const st = await fs.promises.lstat(target);
+        const parentDev = (await fs.promises.stat(path.dirname(target))).dev;
+        return { st, stale: st.dev !== parentDev, entries: st.dev !== parentDev ? [] : await fs.promises.readdir(target) };
+      };
+      let info;
+      try { info = await inspect(); } catch (e) {
+        if (!['ENOTCONN', 'EIO', 'EEXIST'].includes(e.code)) throw e;
+        info = { stale: true };
+      }
+      if (info.stale) {
+        this.log(`Detaching a stale mount at ${target}.`);
+        await forceUnmount(target);
+        info = await inspect().catch(() => ({ stale: true }));
+        if (info.stale) throw new Error(`Mount folder is already mounted: ${target}`);
+      }
+      const stat = info.st;
+      if (!stat.isDirectory() || info.entries.length) {
         throw new Error(`Mount folder must be an empty directory: ${target}`);
       }
-      const parent = await fs.promises.stat(path.dirname(target));
-      if (stat.dev !== parent.dev) throw new Error(`Mount folder is already mounted: ${target}`);
-      return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, device: stat.dev });
+      return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, cifrado, device: stat.dev });
     }
     if (await driveExists(letter)) throw new Error(`Drive ${letter}: is already in use. Pick another one.`);
     const winfsp = winfspInstalled({ fresh: true });
-    if (this.hasRclone() && winfsp) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId });
+    if (this.hasRclone() && winfsp) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, cifrado });
     if (!winfsp) this.log('WinFsp not found — using the native Windows mode (50 MB limit per file).');
     return this._mountNetUse({ letter, port });
   }
 
-  async _mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, device }) {
+  async _mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, cifrado, device }) {
     const target = mountPath(letter);
     label = normalizeVolumeLabel(label);
     this.cacheRemoteName = cacheRemoteName(userId, channelId);
@@ -227,9 +276,13 @@ class Mounter {
       `--temp-dir=${tmpRclone}`,
       // Even immediate uploads need write caching: Explorer may seek or resize
       // files during a copy. With cache mode off rclone rejects those writes.
-      `--vfs-cache-mode=${comCache ? 'full' : 'writes'}`,
+      // With file encryption on (#12) nothing read from the drive is kept as a plaintext copy
+      // (no full read cache), and uploaded clean copies are evicted within about a minute.
+      // rclone never evicts dirty (not yet uploaded) files, so unfinished uploads are kept.
+      `--vfs-cache-mode=${comCache && !cifrado ? 'full' : 'writes'}`,
       `--vfs-cache-max-size=${cacheSizeGB || 10}G`,
-      '--vfs-cache-max-age=168h',
+      `--vfs-cache-max-age=${cifrado ? '1m' : '168h'}`,
+      ...(cifrado ? ['--vfs-cache-poll-interval=30s'] : []),
       `--vfs-write-back=${comCache ? '3s' : '0s'}`,
       '--vfs-read-chunk-size=16M',
       '--vfs-read-chunk-size-limit=256M',
@@ -282,7 +335,7 @@ class Mounter {
     for (let i = 0; i < 60; i++) {
       if (exited) throw new Error('rclone could not mount: ' + lastErr);
       const mounted = isWindows ? await driveExists(letter) : await fs.promises.stat(target).then((s) => s.dev !== device, () => false);
-      if (mounted) { this.mode = 'rclone'; this.letter = letter; return { mode: 'rclone', letter }; }
+      if (mounted) { this.mode = 'rclone'; this.letter = letter; this.cifrado = !!cifrado; return { mode: 'rclone', letter }; }
       await sleep(500);
     }
     await this.unmount();
@@ -310,7 +363,7 @@ class Mounter {
     const mode = this.mode;
     const p = this.proc;
     this.proc = null;
-    this.mode = null; this.letter = null;
+    this.mode = null; this.letter = null; this.cifrado = null;
     if (mode === 'netuse' && letter) await this._run('net', ['use', `${letter}:`, '/delete', '/y'], 15000);
     if (p) {
       const exited = p.exitCode !== null || p.signalCode !== null;
@@ -324,6 +377,14 @@ class Mounter {
           await killTree(p.pid, { graceMs: 5000 });
         }
         await Promise.race([waitExit, sleep(5000)]);
+      }
+      // A killed rclone can leave the FUSE mount attached (ENOTCONN); detach it if still there.
+      // (also after a mount that timed out, when mode was never set)
+      if (!isWindows) {
+        const target = mountPath(letter);
+        const still = await Promise.all([fs.promises.stat(target), fs.promises.stat(path.dirname(target))])
+          .then(([a, b]) => a.dev !== b.dev, (e) => e.code === 'ENOTCONN' || e.code === 'EIO');
+        if (still) await forceUnmount(target);
       }
       if (this.pidFile) await fs.promises.rm(this.pidFile, { force: true }).catch(() => {});
     }
@@ -339,4 +400,4 @@ class Mounter {
   }
 }
 
-module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, mountPath, cacheRemoteName, normalizeVolumeLabel, killTree, killTreeSync, killStaleRclone, runCmd };
+module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, mountPath, cacheRemoteName, normalizeVolumeLabel, killTree, killTreeSync, killStaleRclone, runCmd, fuseUnmountCommands, forceUnmount, fuseProblem };
