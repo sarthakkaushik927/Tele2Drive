@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TeleDrive Documentation — Install, Setup, Sync, Encryption and Updates</title>
+  <meta name="description" content="How to install TeleDrive, create a Telegram API ID and hash, mount the drive, choose an upload mode, sync chats, enable encryption, use a proxy, update safely and fix common problems.">
+  <link rel="canonical" href="https://sarthakkaushik927.github.io/Tele2Drive/docs.html">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+  <meta name="theme-color" content="#1458b8">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="TeleDrive">
+  <meta property="og:title" content="TeleDrive Documentation">
+  <meta property="og:description" content="Install, set up and use TeleDrive: the app that mounts Telegram as a drive.">
+  <meta property="og:url" content="https://sarthakkaushik927.github.io/Tele2Drive/docs.html">
+  <meta property="og:image" content="https://sarthakkaushik927.github.io/Tele2Drive/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="icon.png" width="34" height="34" alt="">TeleDrive</a>
+      <nav aria-label="Main">
+        <a href="./#features">Features</a>
+        <a href="./#tour">Screenshots</a>
+        <a href="docs.html" class="keep" aria-current="page">Docs</a>
+        <a href="https://github.com/sarthakkaushik927/Tele2Drive">GitHub</a>
+        <a href="./#download" class="cta">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="docs-head">
+    <div class="wrap">
+      <h1>TeleDrive documentation</h1>
+      <p>Everything you need to install TeleDrive, connect your Telegram account and use your channel as a drive.</p>
+    </div>
+  </div>
+
+  <div class="wrap docs">
+    <nav class="toc" aria-label="On this page">
+      <b>On this page</b>
+      <ol>
+        <li><a href="#overview">Overview</a></li>
+        <li><a href="#requirements">Requirements</a></li>
+        <li><a href="#install">Install</a></li>
+        <li><a href="#app-key">Telegram app key</a></li>
+        <li><a href="#sign-in">Sign in</a></li>
+        <li><a href="#drive">Using the drive</a></li>
+        <li><a href="#upload-modes">Upload modes and cache</a></li>
+        <li><a href="#large-files">Large files</a></li>
+        <li><a href="#folders">Folders and channels</a></li>
+        <li><a href="#sync">Chat sync</a></li>
+        <li><a href="#encryption">Encryption</a></li>
+        <li><a href="#proxy">Proxy</a></li>
+        <li><a href="#tray">Tray and startup</a></li>
+        <li><a href="#updates">Updates</a></li>
+        <li><a href="#privacy">Privacy and data</a></li>
+        <li><a href="#troubleshooting">Troubleshooting</a></li>
+        <li><a href="#build">Build from source</a></li>
+        <li><a href="#credits">Credits</a></li>
+      </ol>
+    </nav>
+
+    <main id="main" class="doc">
+      <section id="overview">
+        <h2>Overview</h2>
+        <p>TeleDrive stores your files in private channels on your own Telegram account and mounts them as a drive. On Windows it appears as a drive letter in File Explorer. On macOS and Linux it is mounted at <code>~/Tele2Drive</code>.</p>
+        <p>There is no TeleDrive server. The app talks directly to Telegram using an app key that you create yourself, so files go from your computer to your Telegram account only.</p>
+        <div class="callout warn"><strong>Beta software.</strong> Keep a separate copy of any file you can't afford to lose.</div>
+      </section>
+
+      <section id="requirements">
+        <h2>Requirements</h2>
+        <table>
+          <thead><tr><th>Platform</th><th>Status</th><th>Needs</th></tr></thead>
+          <tbody>
+            <tr><td>Windows 10 / 11 x64</td><td>Supported</td><td>WinFsp (bundled with the installer; may ask for administrator approval).</td></tr>
+            <tr><td>macOS (Intel and Apple silicon)</td><td>Experimental</td><td><a href="https://macfuse.github.io">macFUSE</a> and its system extension approval.</td></tr>
+            <tr><td>Linux x64</td><td>Experimental</td><td>FUSE 3, plus FUSE support for the AppImage runtime. On Ubuntu 22.04: <code>fuse3 libfuse2</code>. On 24.04: <code>fuse3 libfuse2t64</code>.</td></tr>
+          </tbody>
+        </table>
+        <p>You also need a Telegram account and a free Telegram app key (see <a href="#app-key">Telegram app key</a>).</p>
+      </section>
+
+      <section id="install">
+        <h2>Install</h2>
+        <h3>Windows</h3>
+        <ol>
+          <li>Download <a href="https://github.com/sarthakkaushik927/Tele2Drive/releases/latest/download/Tele2Drive-Public-Setup.exe">Tele2Drive-Public-Setup.exe</a>.</li>
+          <li>Run it and follow the setup wizard. Approve the WinFsp installation when Windows asks.</li>
+          <li>Start TeleDrive from the Start menu or desktop shortcut.</li>
+        </ol>
+        <p>Without WinFsp, TeleDrive falls back to a WebDAV mount that is limited to 50 MB per file.</p>
+        <h3>macOS (experimental)</h3>
+        <ol>
+          <li>Install <a href="https://macfuse.github.io">macFUSE</a> and allow its system extension.</li>
+          <li>Download <a href="https://github.com/sarthakkaushik927/Tele2Drive/releases/latest/download/Tele2Drive-Public-macOS.dmg">Tele2Drive-Public-macOS.dmg</a>, open it and copy TeleDrive to Applications.</li>
+          <li>The build is not signed or notarized. If Gatekeeper blocks it, open <strong>System Settings → Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong>.</li>
+        </ol>
+        <h3>Linux (experimental)</h3>
+<pre><code>sudo apt install fuse3 libfuse2t64   # Ubuntu 24.04 (use libfuse2 on 22.04)
+chmod +x Tele2Drive-Public-Linux.AppImage
+./Tele2Drive-Public-Linux.AppImage</code></pre>
+        <p>Run it as your normal user. If your distribution's user namespace policy blocks Electron's sandbox, check its documentation for AppArmor or namespace settings.</p>
+      </section>
+
+      <section id="app-key">
+        <h2>Telegram app key (API ID and hash)</h2>
+        <p>Public builds of TeleDrive ship without an app key, so you create your own. It's free and takes a minute.</p>
+        <ol>
+          <li>Sign in at <a href="https://my.telegram.org">my.telegram.org</a> with your phone number.</li>
+          <li>Open <strong>API development tools</strong> and create an app. Any name and short name will do.</li>
+          <li>Copy the numeric <code>api_id</code> and the 32-character <code>api_hash</code>.</li>
+          <li>Paste both into TeleDrive's first screen and choose <strong>Save and continue</strong>.</li>
+        </ol>
+        <figure><img src="img/login-light.png" width="1100" height="720" loading="lazy" alt="TeleDrive form for the api_id and api_hash"><figcaption>The first-run screen asks for your app key.</figcaption></figure>
+        <p>To change the key later, go to <strong>Options → Telegram app key</strong>. Changing it signs you out. Keep your API hash private, because it identifies your app to Telegram.</p>
+      </section>
+
+      <section id="sign-in">
+        <h2>Sign in</h2>
+        <ul>
+          <li><strong>QR code:</strong> in Telegram on your phone, open <strong>Settings → Devices → Link Desktop Device</strong> and scan the code.</li>
+          <li><strong>Phone number:</strong> enter your number, then the code Telegram sends you.</li>
+          <li><strong>Two-step verification:</strong> if your account has a cloud password, TeleDrive asks for it next.</li>
+        </ul>
+        <p>TeleDrive keeps you signed in. If there's no internet when it starts, it reconnects with the saved session. If Telegram ends the session, TeleDrive asks you to sign in again.</p>
+      </section>
+
+      <section id="drive">
+        <h2>Using the drive</h2>
+        <p>The <strong>Drive</strong> screen shows the mount status, file and folder counts, total size on Telegram and active transfers.</p>
+        <figure><img src="img/drive-light.png" width="1100" height="720" loading="lazy" alt="TeleDrive drive screen with drive T: mounted and transfers in progress"><figcaption>Drive T: mounted, with two uploads and one download in progress.</figcaption></figure>
+        <ul>
+          <li><strong>Letter:</strong> choose a free drive letter on Windows before mounting.</li>
+          <li><strong>Mount / Unmount:</strong> connect or disconnect the drive. Enable automatic mounting under Options.</li>
+          <li><strong>Open in Explorer:</strong> opens the drive in your file manager.</li>
+          <li><strong>Drive label:</strong> rename the drive shown in File Explorer under <strong>Options → Mounted drive label</strong>.</li>
+        </ul>
+        <p>Copy, move, rename and delete files as on any other drive. Large reads such as opening a video stream only the parts you need.</p>
+      </section>
+
+      <section id="upload-modes">
+        <h2>Upload modes and cache</h2>
+        <table>
+          <thead><tr><th>Mode</th><th>Best for</th><th>Disk use</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Direct upload</strong> (recommended)</td><td>Copying files in and out. Files are staged locally, which allows retries and large files, then cleaned up after upload.</td><td>Only while uploading</td></tr>
+            <tr><td><strong>With disk cache</strong></td><td>Editing files in place (Word, Excel), faster repeated reads and background uploads.</td><td>Up to the maximum cache size you set (GB)</td></tr>
+          </tbody>
+        </table>
+        <p><strong>Read cache (icons and thumbnails)</strong> stores only the start of each file, which is what your file manager reads for thumbnails and file details. That makes folders open faster. Choose its maximum size, or leave it off.</p>
+        <p><strong>Cache folder:</strong> to avoid filling drive C:, move the cache to another disk under Options.</p>
+        <div class="callout">Keep the original file until TeleDrive shows the upload as finished. Writes start uploading after a short delay, which makes quick renames and edits reliable.</div>
+      </section>
+
+      <section id="large-files">
+        <h2>Large files</h2>
+        <p>Files over 256 MiB are split into segments and sent in 512 KiB chunks over several Telegram connections at once. A file appears in the index only when all its segments have finished uploading, so a half-uploaded file never looks complete.</p>
+        <p>Speed still depends on your connection and Telegram's limits.</p>
+      </section>
+
+      <section id="folders">
+        <h2>Folders and channels</h2>
+        <p>Every folder you create in the drive, outside the <code>Telegram</code> folder, becomes a <strong>private channel</strong> with the same name, and its files are stored there. Every private channel you create in Telegram, even from your phone, shows up as a folder.</p>
+        <ul>
+          <li>Files you send to the channel appear in the folder, and files deleted in the channel disappear from it.</li>
+          <li>Renaming the folder renames the channel.</li>
+          <li>Deleting a whole folder only removes it from the drive. The channel and its files stay on Telegram, and you can bring the folder back.</li>
+        </ul>
+        <p><strong>Other computers:</strong> install TeleDrive on another computer and sign in with the same account. The same folders and files appear, and changes show up on each computer within about a minute. Use <strong>Check for changes now</strong> on the Sync screen to refresh immediately.</p>
+      </section>
+
+      <section id="sync">
+        <h2>Chat sync</h2>
+        <p>Sync brings files you already have in Telegram chats, groups and channels into the drive's <code>Telegram</code> folder. Nothing is re-uploaded and it uses no extra space on Telegram.</p>
+        <figure><img src="img/sync-light.png" width="1100" height="720" loading="lazy" alt="TeleDrive Sync screen"><figcaption>Sync shows the folder layout, the last run and the schedule.</figcaption></figure>
+        <ul>
+          <li>Files are sorted as <code>Telegram\Chat name\Photos · Videos · Music · Documents · Programs · Archives · Other</code>.</li>
+          <li>Pick chats under <strong>Chats to sync</strong>. <strong>Only mine</strong> selects Saved Messages and the channels you created.</li>
+          <li>Set <strong>Sync automatically</strong> to run at an interval or at a fixed time each day, or choose <strong>Sync now</strong>.</li>
+          <li>Stickers, GIFs, voice notes and round videos are skipped. Deleting a synced file only removes it from the drive, and the original message stays in Telegram.</li>
+        </ul>
+      </section>
+
+      <section id="encryption">
+        <h2>Encryption</h2>
+        <p>Encryption is off by default. When you turn it on under <strong>Options → Encryption</strong>, every new upload is encrypted on your computer with AES-256 before it goes to Telegram. Telegram stores it as a scrambled file with a random name. Nobody can open it without TeleDrive, your account and your encryption password, and that includes Telegram and anyone who gets into your account.</p>
+        <ol>
+          <li>Create a password of at least 6 characters and repeat it.</li>
+          <li>Turn on <strong>Encrypt the next uploaded files</strong>.</li>
+          <li>On another computer, enter the same password once to unlock the key.</li>
+        </ol>
+        <p>Changing the password only re-wraps the key, so no files are re-uploaded. Files uploaded before you enabled encryption stay unencrypted.</p>
+        <div class="callout warn"><strong>Don't lose your password.</strong> Encrypted files can't be recovered without it. Files waiting to upload are plain on your local disk until they're sent. If that cache needs protecting, use BitLocker, FileVault or LUKS.</div>
+      </section>
+
+      <section id="proxy">
+        <h2>Proxy</h2>
+        <p>If Telegram is blocked or slow on your network, configure a proxy on the sign-in screen (<strong>Connection settings (proxy)</strong>) or under <strong>Options → Telegram proxy</strong>.</p>
+        <ul>
+          <li><strong>SOCKS5</strong>, with or without a username and password.</li>
+          <li><strong>MTProto</strong>, with standard 16-byte or <code>dd</code> secrets. FakeTLS <code>ee</code> secrets aren't supported.</li>
+          <li>Paste a Telegram proxy link to fill in the fields, then use <strong>Test</strong> before saving.</li>
+        </ul>
+        <p>The proxy covers the main connection and the upload pool. Passwords and secrets are stored encrypted on your computer.</p>
+      </section>
+
+      <section id="tray">
+        <h2>Tray and startup</h2>
+        <ul>
+          <li>Closing the window hides TeleDrive to the system tray. The drive stays mounted and uploads keep running.</li>
+          <li>Choose <strong>Quit</strong> from the tray icon to unmount and exit. Pending cached writes are kept and resume next time.</li>
+          <li><strong>Start at login</strong> opens TeleDrive minimized to the tray (Windows and macOS). <strong>Mount the drive automatically on startup</strong> mounts it as soon as you're signed in.</li>
+        </ul>
+      </section>
+
+      <section id="updates">
+        <h2>Updates</h2>
+        <figure><img src="img/updates-dark.png" width="1100" height="720" loading="lazy" alt="TeleDrive Updates screen downloading a new build"><figcaption>The Updates screen, downloading and verifying a new build.</figcaption></figure>
+        <ol>
+          <li>Open <strong>Updates</strong> and choose <strong>Check for updates</strong>. It's also available before you sign in.</li>
+          <li>TeleDrive downloads the package for your platform from the latest GitHub release and checks its size and SHA-256 against the values GitHub publishes.</li>
+          <li>Wait for transfers to finish, then choose <strong>Install Update</strong>. Nothing is installed until you click it.</li>
+        </ol>
+        <table>
+          <thead><tr><th>Platform</th><th>How it installs</th><th>If something goes wrong</th></tr></thead>
+          <tbody>
+            <tr><td>Windows</td><td>Runs the setup wizard into the existing install location.</td><td>A recovery copy of the old app is kept in the updates folder. Run the previous version from its <code>previous</code> subfolder.</td></tr>
+            <tr><td>Linux</td><td>Replaces the AppImage at the same path, if the folder is writable.</td><td>Rename the sibling <code>.previous-&lt;build&gt;</code> file back to the original name.</td></tr>
+            <tr><td>macOS</td><td>Opens the verified DMG so you can replace the app in Finder.</td><td>Keep a backup of the old app until the new one launches.</td></tr>
+          </tbody>
+        </table>
+        <p>Your sign-in, settings and upload cache are kept. On the first launch after an update, <strong>What's New</strong> shows the release notes, even offline, and the downloaded installer is cleaned up.</p>
+        <p><strong>Coming from Tele2Drive 0.11.1?</strong> That build checks the original parent repository. Install the latest package from the <a href="./#download">download section</a> once. Your data is kept, and after that updates come from here.</p>
+      </section>
+
+      <section id="privacy">
+        <h2>Privacy and data</h2>
+        <ul>
+          <li>Files go only to your own Telegram account. TeleDrive has no server and collects no analytics.</li>
+          <li>Your API hash, Telegram session, encryption key and proxy secrets are stored in the app's local configuration, encrypted with your operating system's protection.</li>
+          <li>The upload and read caches live in the cache folder you choose under Options.</li>
+          <li>TeleDrive is not affiliated with Telegram. Follow Telegram's Terms of Service when using your account.</li>
+        </ul>
+      </section>
+
+      <section id="troubleshooting">
+        <h2>Troubleshooting</h2>
+        <details><summary>The drive doesn't appear in File Explorer</summary><p>Check that WinFsp is installed (reinstall TeleDrive to add it), then choose <strong>Mount</strong> again with a free drive letter. Without WinFsp, the WebDAV fallback is limited to 50 MB per file.</p></details>
+        <details><summary>Copying a large file seems stuck</summary><p>Check the Transfers list on the Drive screen. Large files upload in segments and appear in the drive only when they're complete. Make sure the cache folder's disk has enough free space.</p></details>
+        <details><summary>"Wrong key" or sign-in fails</summary><p>Copy the <code>api_id</code> and <code>api_hash</code> again from my.telegram.org, without spaces. If Telegram is blocked on your network, set up a <a href="#proxy">proxy</a> first.</p></details>
+        <details><summary>macOS says the app is damaged or can't be opened</summary><p>The build is unsigned. Allow it under <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>, and make sure macFUSE is installed and approved.</p></details>
+        <details><summary>Linux: mount fails or the AppImage won't start</summary><p>Install <code>fuse3</code> and <code>libfuse2</code> (<code>libfuse2t64</code> on Ubuntu 24.04). Make sure <code>~/Tele2Drive</code> is empty, and run the AppImage as your normal user.</p></details>
+        <details><summary>An update failed to install</summary><p>The previous version is kept. See the <a href="#updates">recovery table</a> above, or download the installer again from the download section.</p></details>
+        <details><summary>Where can I see what happened?</summary><p>The <strong>Log</strong> screen lists recent events and errors. Include it when you <a href="https://github.com/sarthakkaushik927/Tele2Drive/issues">report an issue</a>.</p></details>
+      </section>
+
+      <section id="build">
+        <h2>Build from source</h2>
+        <p>You need Node.js 24 with Corepack. The pinned pnpm version is used automatically.</p>
+<pre><code>git clone https://github.com/sarthakkaushik927/Tele2Drive.git
+cd Tele2Drive
+corepack pnpm install --frozen-lockfile
+corepack pnpm test:ci
+corepack pnpm start</code></pre>
+        <p>To build installers, fetch the vendor binaries with <code>python build/fetch-vendor.py windows</code> (or <code>macos</code> or <code>linux</code>), then run <code>corepack pnpm dist:public</code>.</p>
+      </section>
+
+      <section id="credits">
+        <h2>Credits</h2>
+        <p>TeleDrive is maintained by <a href="https://github.com/sarthakkaushik927">sarthakkaushik927</a>. It continues <a href="https://github.com/dimzfrantic/Tele2Drive">Tele2Drive</a> by dimzfrantic, an English adaptation of <a href="https://github.com/XerifeTech-code/xerife-teledisco">Xerife TeleDisco</a> by Xerife Tech. See the <a href="https://github.com/sarthakkaushik927/Tele2Drive/blob/main/LICENSE">license</a> for the terms.</p>
+      </section>
+    </main>
+  </div>
+
+  <footer class="foot">
+    <div class="wrap">
+      <div class="cols">
+        <div>
+          <a class="brand" href="./"><img src="icon.png" width="32" height="32" alt="">TeleDrive</a>
+          <p>Mount a private Telegram channel as a drive on Windows, with experimental macOS and Linux builds.</p>
+        </div>
+        <div>
+          <h4>Product</h4>
+          <ul>
+            <li><a href="./#download">Download</a></li>
+            <li><a href="./#features">Features</a></li>
+            <li><a href="https://github.com/sarthakkaushik927/Tele2Drive/releases">Release notes</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Docs</h4>
+          <ul>
+            <li><a href="#install">Install</a></li>
+            <li><a href="#app-key">Telegram app key</a></li>
+            <li><a href="#updates">Updates</a></li>
+            <li><a href="#troubleshooting">Troubleshooting</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Project</h4>
+          <ul>
+            <li><a href="https://github.com/sarthakkaushik927/Tele2Drive">Source code</a></li>
+            <li><a href="https://github.com/sarthakkaushik927/Tele2Drive/issues">Report an issue</a></li>
+            <li><a href="https://github.com/sarthakkaushik927/Tele2Drive/blob/main/LICENSE">License</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="legal">
+        <span>Maintained by <a href="https://github.com/sarthakkaushik927">sarthakkaushik927</a>. Based on <a href="https://github.com/dimzfrantic/Tele2Drive">Tele2Drive</a> by dimzfrantic and <a href="https://github.com/XerifeTech-code/xerife-teledisco">Xerife TeleDisco</a> by Xerife Tech.</span>
+        <span>Not affiliated with Telegram.</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
