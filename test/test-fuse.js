@@ -117,6 +117,16 @@ const { fuseUnmountCommands, forceUnmount, fuseProblem } = require('../src/mount
     fs.rmSync(home, { recursive: true, force: true });
   }
 
+  // Process-tree collection used by killTree/killTreeSync on macOS and Linux.
+  {
+    const { descendants } = require('../src/mount');
+    const ps = '    1     0\n   10     1\n   11    10\n   12    11\n   13     1\n   14    10\n  garbage\n';
+    assert.deepStrictEqual(descendants(10, ps), [11, 14, 12]);
+    assert.deepStrictEqual(descendants(13, ps), []);
+    assert.deepStrictEqual(descendants(10, ''), []);
+    console.log('OK process tree collection');
+  }
+
   console.log('TUDO OK');
   process.exit(0);
 })().catch((e) => { console.error('FALHOU:', e); process.exit(1); });

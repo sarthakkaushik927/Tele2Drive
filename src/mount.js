@@ -97,18 +97,38 @@ async function killTree(pid, { graceMs = 5000, run = runCmd } = {}) {
     await run('taskkill', ['/PID', String(pid), '/T', '/F'], 10000);
     return;
   }
-  try { process.kill(pid, 'SIGTERM'); } catch { return; }
+  // A signal to one PID does not reach its children: collect the whole tree first.
+  const r = await run('ps', ['-A', '-o', 'pid=', '-o', 'ppid='], 10000);
+  const tree = [pid, ...descendants(pid, r.ok ? r.out : '')];
+  for (const p of tree) { try { process.kill(p, 'SIGTERM'); } catch {} }
   const end = Date.now() + graceMs;
-  while (Date.now() < end) { if (!processAlive(pid)) return; await sleep(100); }
-  try { process.kill(pid, 'SIGKILL'); } catch {}
+  while (Date.now() < end) { if (!tree.some(processAlive)) return; await sleep(100); }
+  for (const p of tree) { try { process.kill(p, 'SIGKILL'); } catch {} }
+}
+
+/** PIDs below `root` in `ps -A -o pid= -o ppid=` output, children before grandchildren. */
+function descendants(root, psOutput) {
+  const kids = new Map();
+  for (const line of String(psOutput).split('\n')) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (!pid || !Number.isInteger(ppid)) continue;
+    if (!kids.has(ppid)) kids.set(ppid, []);
+    kids.get(ppid).push(pid);
+  }
+  const out = [], queue = [root], seen = new Set([root]);
+  while (queue.length) {
+    for (const c of kids.get(queue.shift()) || []) if (!seen.has(c)) { seen.add(c); out.push(c); queue.push(c); }
+  }
+  return out;
 }
 
 /** Synchronous last-resort kill for process 'exit' handlers (no event loop left). */
 function killTreeSync(pid) {
   if (!pid) return;
   try {
-    if (isWindows) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
-    else process.kill(pid, 'SIGKILL');
+    if (isWindows) { spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }); return; }
+    const r = spawnSync('ps', ['-A', '-o', 'pid=', '-o', 'ppid='], { timeout: 5000, encoding: 'utf8' });
+    for (const p of [pid, ...descendants(pid, r.stdout || '')]) { try { process.kill(p, 'SIGKILL'); } catch {} }
   } catch {}
 }
 
@@ -400,4 +420,4 @@ class Mounter {
   }
 }
 
-module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, mountPath, cacheRemoteName, normalizeVolumeLabel, killTree, killTreeSync, killStaleRclone, runCmd, fuseUnmountCommands, forceUnmount, fuseProblem };
+module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, mountPath, cacheRemoteName, normalizeVolumeLabel, killTree, killTreeSync, killStaleRclone, runCmd, descendants, fuseUnmountCommands, forceUnmount, fuseProblem };
