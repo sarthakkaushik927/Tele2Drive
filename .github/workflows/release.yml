@@ -36,8 +36,8 @@ jobs:
             args: --linux AppImage --x64
             asset: Tele2Drive-Public-Linux.AppImage
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Enable pinned pnpm
@@ -56,7 +56,7 @@ jobs:
         run: corepack pnpm exec electron-builder ${{ matrix.args }} --config build/public.config.js --publish never
       - name: Verify app bundle
         run: node build/verify-release.js
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name != 'pull_request'
         with:
           name: ${{ matrix.platform }}
@@ -75,8 +75,8 @@ jobs:
       contents: write
       actions: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true

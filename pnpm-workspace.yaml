@@ -2,3 +2,9 @@ nodeLinker: hoisted
 allowBuilds:
   electron: true
   esbuild: true
+  # Not needed: prebuilt binaries or JS fallbacks exist, Squirrel is unused, es5-ext only prints a message.
+  '@parcel/watcher': false
+  bufferutil: false
+  electron-winstaller: false
+  es5-ext: false
+  utf-8-validate: false
