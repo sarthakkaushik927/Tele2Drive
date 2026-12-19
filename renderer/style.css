@@ -42,7 +42,7 @@ a { color: var(--accent); text-underline-offset: .2em; }
   border-bottom: 1px solid var(--ink);
 }
 .marca { display: flex; gap: 9px; align-items: center; font-size: 17px; letter-spacing: -.025em; }
-.marca span { display: grid; place-items: center; width: 30px; height: 30px; background: var(--accent); color: var(--on-accent); font-weight: 750; }
+.marca img { display: block; width: 30px; height: 30px; }
 .topo-acoes { display: flex; align-items: center; gap: 14px; margin-left: auto; }
 .topo-acoes .sec, .tema { padding: 5px 8px; font-size: 12px; }
 nav { display: flex; flex-wrap: wrap; gap: 4px; }

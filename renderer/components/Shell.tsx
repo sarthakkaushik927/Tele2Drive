@@ -32,7 +32,7 @@ export const Header = memo(function Header() {
   // Updates and appearance are available before sign-in; drive tools need an account.
   return (
     <header className="topo shrink-0">
-      <div className="marca"><span aria-hidden="true">T</span><b>TeleDrive</b></div>
+      <div className="marca"><img src="../assets/icon.png" width="30" height="30" alt="" /><b>TeleDrive</b></div>
       <nav aria-label="Main" className={cx(!v.logado && 'oculto')}>
         {TELAS.map(([tela, nome]) => (
           <button key={tela} className={cx('nav', v.tela === tela && 'ativo')} data-tela={tela} aria-current={v.tela === tela ? 'page' : undefined}

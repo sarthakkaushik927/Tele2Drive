@@ -21,7 +21,7 @@ module.exports = {
     filter: ['rclone.exe', 'rclone', 'rclone-x64', 'rclone-arm64', 'winfsp.msi', 'LICENSE*'],
   }],
   mac: {
-    icon: 'assets/icon.png',
+    icon: 'assets/icon-1024.png',
     category: 'public.app-category.utilities',
     target: 'dmg',
     identity: null,

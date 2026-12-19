@@ -1,6 +1,8 @@
 ### TeleDrive
 
 - Tele2Drive is now TeleDrive. Your existing sign-in, settings and upload cache are carried forward.
+- New TeleDrive logo for the app, installer and taskbar.
+- Transfers now read Uploading and Downloading.
 - Switch between light, dark and system appearance from the top bar. Each theme uses a simple three-color palette.
 - Open the dedicated Updates screen to see the installed build, download progress, verification results and release notes. Updates are also available before Telegram sign-in.
 - App and release links point to the standalone TeleDrive repository and website.

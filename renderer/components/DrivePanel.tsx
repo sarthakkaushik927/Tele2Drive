@@ -4,6 +4,9 @@ import { chamar, iguaisJson, logado, toast, useLoja } from '../store';
 import { cx, fmt, num, useAcao } from '../util';
 import { BETA } from './LoginPanel';
 
+/** Engine transfer types are Portuguese identifiers; show them in English. */
+const TIPOS: Record<string, string> = { enviando: 'Uploading', baixando: 'Downloading' };
+
 const NENHUMA: Atividade[] = [];
 
 /** Transfers list: the only part of the drive screen that changes on every progress tick. */
@@ -16,7 +19,7 @@ const Transferencias = memo(function Transferencias({ visivel }: { visivel: bool
         const pct = a.total ? Math.min(100, (a.done / a.total) * 100) : 0;
         return (
           <div className="item" key={`${a.type}:${a.name}:${i}`}>
-            <span className="tipo">{a.type}</span>
+            <span className="tipo">{TIPOS[a.type] ?? a.type}</span>
             <span className="nome">{a.name}</span>
             <span>{a.total ? `${fmt(a.done)} / ${fmt(a.total)}` : fmt(a.done)}</span>
             <div className="barra"><i style={{ width: `${pct.toFixed(1)}%` }}></i></div>
