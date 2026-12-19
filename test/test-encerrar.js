@@ -9,7 +9,6 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Engine } = require('../src/engine');
 const { Mounter, killStaleRclone, runCmd } = require('../src/mount');
-const { Miniaturas } = require('../src/miniaturas');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const nunca = () => new Promise(() => {});
@@ -181,21 +180,23 @@ function arvore() {
     console.log('OK background polling interval');
   }
 
-  // 9. Thumbnail bookkeeping: async coalesced saves, synchronous save on stop, nothing spawned.
+  // 9. #13: the removed thumbnail worker's leftovers are deleted at startup; an old
+  //    `miniaturas: true` setting is dropped and nothing is ever spawned for it.
   {
     const dir = path.join(tmp, 'mini'); fs.mkdirSync(dir);
-    const nodes = new Map([['a', { type: 'file', path: '/a.jpg', size: 1, mtime: 1 }]]);
-    const m = new Miniaturas({ dir, index: { get: (p) => [...nodes.values()].find((n) => n.path === p) }, letra: () => null, powershell: 'nao-existe' });
-    for (let i = 0; i < 100; i++) m.feitos.set('k' + i, Date.now());
-    m._mudou = true;
-    const p1 = m._salvar(); m._salvar(); m._salvar();
-    await p1; await sleep(50);
-    assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, 'miniaturas.json'), 'utf8'))).length, 100);
-    m.feitos.set('extra', Date.now()); m._mudou = true;
-    m.parar();
-    assert.ok('extra' in JSON.parse(fs.readFileSync(path.join(dir, 'miniaturas.json'), 'utf8')), 'stop saves synchronously');
-    assert.equal(m.proc, null, 'no thumbnail worker without iniciar()');
-    console.log('OK thumbnail bookkeeping');
+    const restos = ['miniaturas.ps1', 'miniaturas-lista.txt', 'miniaturas.json', 'miniaturas.json.tmp'];
+    for (const n of restos) fs.writeFileSync(path.join(dir, n), 'x');
+    fs.writeFileSync(path.join(dir, 'outro.json'), '{}');
+    const config = { miniaturas: true };
+    const e = new Engine({ dataDir: dir, rclonePath: 'x', config });
+    await e._limpezaMiniaturas;
+    for (const n of restos) assert.ok(!fs.existsSync(path.join(dir, n)), n + ' removed');
+    assert.ok(fs.existsSync(path.join(dir, 'outro.json')), 'other data untouched');
+    assert.ok(!('miniaturas' in config), 'old setting dropped');
+    assert.ok(!('miniaturas' in e.state()), 'no thumbnail state');
+    assert.equal(typeof e.setMiniaturas, 'undefined');
+    await e.encerrar({ prazoMs: 500 });
+    console.log('OK thumbnail worker leftovers removed');
   }
 
   // 10. A remount while our own rclone is alive must not treat it as a leftover and kill it.

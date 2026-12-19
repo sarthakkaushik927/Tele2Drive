@@ -95,8 +95,9 @@ macOS and Linux support has passed automated checks only. It has not yet been ve
   each private channel created on your phone becomes a folder. Works both ways, renaming included.
 - **Several computers:** sign in with the same account on another PC and the drive looks the same;
   changes are merged instead of one PC overwriting the other.
-- **Fast icons and thumbnails:** a bounded read cache and optional Windows thumbnail preparation
-  for opened folders, disabled by default to reduce background load.
+- **Fast icons and thumbnails:** a bounded read cache keeps the start of each file (and the icon
+  section of `.exe` files), so Explorer draws icons and thumbnails on demand without full downloads.
+  Tele2Drive does not run any background thumbnail or PowerShell worker.
 - **System tray:** closing the window does not unmount anything; the app keeps running quietly.
 - **Update notice:** once a day the app asks GitHub whether a newer release exists and shows a
   banner with a link to it. Nothing is downloaded or installed automatically.
@@ -253,7 +254,7 @@ Build notes, the differences against upstream and the known limitations are in
 | `src/index-store.js` | index of folders and files |
 | `src/mount.js` | mounting with rclone + WinFsp (or `net use`) |
 | `src/sync.js`, `src/pastas.js` | conversation sync and folders = private channels |
-| `src/previas.js`, `src/miniaturas.js` | load cache and icon/thumbnail pre-loader |
+| `src/previas.js` | bounded load cache for icons and thumbnails |
 | `src/cifra.js` | optional file encryption (password key vault, AES-256) |
 | `src/chave-api.js` | reads/writes the embedded Telegram app key |
 | `test/` | automated tests (`npm test`) |

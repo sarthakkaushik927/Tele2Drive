@@ -12,7 +12,6 @@ const { lerChaveEmbutida } = require('./chave-api');
 const QRCode = require('qrcode');
 const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
 const { Pastas } = require('./pastas');
-const { Miniaturas } = require('./miniaturas');
 const cifra = require('./cifra');
 
 function normalizaTelefone(p) {
@@ -67,8 +66,12 @@ class Engine {
     this.mounter = new Mounter({ rclonePath, cacheDir: path.join(this._pastaCache(), 'cache'), log: this.log, pidFile: path.join(dataDir, 'rclone.pid') });
     this.segundoPlano = false;
     this._encerrado = false;
-    this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this.log('The drive was unmounted unexpectedly.'); this._emit(); };
-    this.miniaturas = new Miniaturas({ dir: dataDir, index: this.index, letra: () => (this.mounter.mode === 'rclone' ? this.mounter.letter : null), log: this.log, onChange: () => this._emit() });
+    this.mounter.onUnexpectedExit = () => { this.log('The drive was unmounted unexpectedly.'); this._emit(); };
+    // #13: the PowerShell thumbnail pre-generator was removed (antivirus behaviour detection
+    // quarantined its runtime-generated script). An old `miniaturas: true` setting is ignored and
+    // dropped on the next config save; leftover worker files are deleted.
+    delete this.config.miniaturas;
+    this._limparMiniaturasAntigas();
     this.user = null;
     // reconectando | desconectado | aguardando-qr | aguardando-codigo | aguardando-senha | conectado | montado
     this.status = this.config.session && this._api() ? 'reconectando' : 'desconectado';
@@ -148,7 +151,6 @@ class Engine {
       dataDir: this.dataDir,
       sync: this._syncInfo(),
       previas: this.tg && this.tg.previas ? this.tg.previas.info() : null,
-      miniaturas: { ...this.miniaturas.info(), ligado: process.platform === 'win32' && this.config.miniaturas === true },
     };
   }
 
@@ -158,8 +160,7 @@ class Engine {
    */
   _atividadeVisivel() {
     if (!this.server) return [];
-    const mini = this.miniaturas.atual ? this.miniaturas.atual.split('/').pop() : null;
-    return [...this.server.active.values()].filter((a) => a.type !== 'baixando' || (a.name !== mini && a.done >= 8 * 1024 * 1024));
+    return [...this.server.active.values()].filter((a) => a.type !== 'baixando' || a.done >= 8 * 1024 * 1024);
   }
 
   // ---------- Proxy (#10 MTProto, #11 SOCKS5) ----------
@@ -787,7 +788,7 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); } },
     });
     await this.server.listen(0);
     this.log('Local server ready on port', this.server.port);
@@ -805,7 +806,6 @@ class Engine {
     }
     const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: this.config.volumeLabel || 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache', userId: this.user?.id, channelId: this.config.channel?.id, cifrado: this._cacheProtegido() });
     this.status = 'montado';
-    if (process.platform === 'win32' && r.mode === 'rclone' && this.config.miniaturas === true) this.miniaturas.iniciar();
     this._limparDisco(r.mode === 'rclone');
     this.log(`Drive ${mountPath(r.letter)} mounted (${r.mode === 'rclone' ? 'full mode' : 'native mode'}).`);
     this._emit();
@@ -827,7 +827,6 @@ class Engine {
   }
 
   async unmount() {
-    this.miniaturas.parar();
     await this.mounter.unmount();
     if (this.status === 'montado') this.status = 'conectado';
     this.log('Drive unmounted.');
@@ -840,13 +839,11 @@ class Engine {
     this._emit();
   }
 
-  /** Liga/desliga o pré-carregamento de ícones e miniaturas. */
-  setMiniaturas(ligado) {
-    this.config.miniaturas = !!ligado;
-    this.saveConfig(this.config);
-    if (!ligado) this.miniaturas.parar();
-    else if (process.platform === 'win32' && this.mounter.mode === 'rclone') this.miniaturas.iniciar(2000);
-    this._emit();
+  /** Files left by the removed thumbnail pre-generator (#13). Never written again. */
+  _limparMiniaturasAntigas() {
+    const nomes = ['miniaturas.ps1', 'miniaturas-lista.txt', 'miniaturas.json', 'miniaturas.json.tmp'];
+    this._limpezaMiniaturas = Promise.all(nomes.map((n) => fs.promises.rm(path.join(this.dataDir, n), { force: true }).catch(() => {})));
+    return this._limpezaMiniaturas;
   }
 
   setCacheSize(gb) {
@@ -947,7 +944,6 @@ class Engine {
    */
   async shutdown({ backupMs = 8000, passoMs = 15000 } = {}) {
     this._pararTimers();
-    this.miniaturas.parar();
     const passo = (nome, p, ms = passoMs) => comTempo(p, ms).catch((e) => { this.log(`Shutdown: ${nome} ${e.message === 'timed out' ? 'timed out' : 'failed: ' + e.message}`); });
     await passo('unmount', this.mounter.unmount());
     try { this.index.saveNow(); } catch (e) { this.log('Shutdown: could not save the index:', e.message); }

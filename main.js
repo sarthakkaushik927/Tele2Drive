@@ -379,7 +379,6 @@ ipcMain.handle('opcoes', wrap(() => ({
   platform: process.platform,
   cacheSizeGB: config.cacheSizeGB || 10,
   volumeLabel: config.volumeLabel || 'Tele2Drive',
-  miniaturas: isWindows && config.miniaturas === true,
   modoEnvio: config.modoEnvio === 'cache' ? 'cache' : 'direto',
   cachePreviasMB: engine._limitePrevias(),
   pastaCache: engine._pastaCache(),
@@ -392,7 +391,7 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   config.volumeLabel = volumeLabel;
   if ('autoMount' in o) config.autoMount = !!o.autoMount;
   if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
-  if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
+  // 'miniaturas' (removed thumbnail pre-generator, #13) is ignored if an old renderer sends it.
   if ('autoStart' in o && process.platform !== 'linux') app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
   saveConfig(config);
   const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });

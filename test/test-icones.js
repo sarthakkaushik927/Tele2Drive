@@ -1,11 +1,10 @@
 'use strict';
-// Ícones/miniaturas: leitura "preguiçosa", região de ícones do .exe e o pré-carregador do Windows.
+// Ícones/miniaturas: leitura "preguiçosa" e região de ícones do .exe (o pré-carregador PowerShell foi removido, #13).
 const assert = require('assert');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const { TelegramStorage, regiaoIconesPE } = require('../src/telegram');
-const { Miniaturas } = require('../src/miniaturas');
 
 const MB = 1024 * 1024;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdicones-'));
@@ -78,39 +77,6 @@ const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
   assert.deepStrictEqual(baixados, [], 'cabeçalho e ícones vieram do cache em disco');
   console.log('OK: .exe — começo e pedaço dos ícones pré-carregados e guardados');
   fs.closeSync(fd);
-
-  if (process.argv.includes('--offline')) {
-    fs.rmSync(tmp, { recursive: true, force: true });
-    console.log('OK: offline icon tests (live Windows Shell extraction intentionally skipped)');
-    process.exit(0);
-  }
-
-  // ---------- pré-carregador do Windows (thumbcache/iconcache) ----------
-  const pasta = path.join(tmp, 'unidade');
-  fs.mkdirSync(pasta);
-  const foto = path.join(process.env.SystemRoot, 'Web', 'Wallpaper', 'Windows', 'img0.jpg');
-  const arqs = [];
-  if (fs.existsSync(foto)) { fs.copyFileSync(foto, path.join(pasta, 'foto.jpg')); arqs.push('foto.jpg'); }
-  fs.copyFileSync(EXE, path.join(pasta, 'programa.exe')); arqs.push('programa.exe');
-  fs.writeFileSync(path.join(pasta, 'nota.txt'), 'x'); // não precisa de miniatura
-  const raiz = pasta.slice(2).replace(/\\/g, '/'); // sem "C:"
-  const nodes = new Map();
-  for (const a of [...arqs, 'nota.txt']) nodes.set(a, { type: 'file', path: `${raiz}/${a}`, size: 10, mtime: 1 });
-  const index = { nodes, get: (p) => [...nodes.values()].find((n) => n.path === p) };
-  const m = new Miniaturas({ dir: tmp, index, letra: () => pasta[0] });
-  m.iniciar(0);
-  m.priorizar([...nodes.values()]);
-  for (let i = 0; i < 900 && (m.info().feitos < arqs.length); i++) await sleep(100);
-  const inf = m.info();
-  m.parar();
-  assert.strictEqual(inf.total, arqs.length, 'só arquivos com ícone/miniatura entram');
-  assert.strictEqual(inf.feitos, arqs.length, 'gerou ícones/miniaturas');
-  const m2 = new Miniaturas({ dir: tmp, index, letra: () => pasta[0] });
-  m2.iniciar();
-  m2.priorizar([...nodes.values()]);
-  assert.strictEqual(m2._candidatos().length, 0, 'não refaz depois de reiniciar');
-  m2.parar();
-  console.log(`OK: pré-carregador gerou ${inf.feitos} ícones/miniaturas pelo Windows`);
 
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('TUDO OK');
