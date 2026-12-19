@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const { Engine } = require('./src/engine');
 const { validarChave } = require('./src/telegram');
 const { spawn } = require('child_process');
-const { winfspInstalled } = require('./src/mount');
+const { winfspInstalled, mountPath, normalizeVolumeLabel } = require('./src/mount');
 const atualizacao = require('./src/atualizacao');
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
@@ -22,8 +22,10 @@ const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
 const dataDir = portableDir ? path.join(portableDir, 'Tele2Drive-dados') : path.join(app.getPath('userData'), 'dados');
 fs.mkdirSync(dataDir, { recursive: true });
 const configFile = path.join(dataDir, 'config.json');
-const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'rclone.exe') : path.join(__dirname, 'vendor', 'rclone.exe');
-const iconPath = path.join(__dirname, 'assets', 'icon.ico');
+const isWindows = process.platform === 'win32';
+const rcloneName = isWindows ? 'rclone.exe' : process.platform === 'darwin' ? `rclone-${process.arch}` : 'rclone';
+const rclonePath = path.join(app.isPackaged ? process.resourcesPath : __dirname, 'vendor', rcloneName);
+const iconPath = path.join(__dirname, 'assets', isWindows ? 'icon.ico' : 'icon.png');
 const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'winfsp.msi') : path.join(__dirname, 'vendor', 'winfsp.msi');
 
 // ---------- Config com segredos cifrados (safeStorage / DPAPI do Windows) ----------
@@ -139,7 +141,7 @@ function createWindow() {
     if (quitting) return;
     e.preventDefault();
     win.hide();
-    if (!config.trayHintShown && tray) {
+    if (isWindows && !config.trayHintShown && tray) {
       tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
       config.trayHintShown = true; saveConfig(config);
     }
@@ -149,10 +151,10 @@ function createWindow() {
 function updateTray(state) {
   if (!tray) return;
   const m = state && state.mounted;
-  tray.setToolTip(m ? `Tele2Drive — drive ${m.letter}: mounted` : 'Tele2Drive');
+  tray.setToolTip(m ? `Tele2Drive — ${mountPath(m.letter)} mounted` : 'Tele2Drive');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Tele2Drive', click: () => { win.show(); win.focus(); } },
-    m ? { label: `Open drive ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
+    m ? { label: 'Open drive', click: () => shell.openPath(mountPath(m.letter)) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
     { label: 'Quit', click: () => quitApp() },
@@ -162,6 +164,7 @@ function updateTray(state) {
 // ---------- WinFsp (vem junto no app): sem ele a unidade fica limitada a arquivos de 50 MB ----------
 let instalandoWinfsp = null;
 function instalarWinfsp() {
+  if (!isWindows) return Promise.resolve(false);
   if (winfspInstalled()) return Promise.resolve(true);
   if (!fs.existsSync(winfspMsi)) return Promise.resolve(false);
   if (instalandoWinfsp) return instalandoWinfsp;
@@ -183,7 +186,7 @@ function instalarWinfsp() {
 async function doMount(letter) {
   if (engine.mounter.letter) return engine.state();
   // primeira montagem sem WinFsp: instala sozinho (uma vez; depois só pelo botão)
-  if (!winfspInstalled() && !config.winfspPerguntado) {
+  if (isWindows && !winfspInstalled() && !config.winfspPerguntado) {
     config.winfspPerguntado = true; saveConfig(config);
     await instalarWinfsp();
   }
@@ -203,7 +206,7 @@ async function quitApp() {
 }
 
 app.whenReady().then(async () => {
-  app.setAppUserModelId('com.dimzfrantic.tele2drive');
+  if (isWindows) app.setAppUserModelId('com.dimzfrantic.tele2drive');
   config = loadConfig();
   engine = new Engine({
     dataDir, rclonePath, config,
@@ -266,7 +269,7 @@ ipcMain.handle('instalarWinfsp', wrap(async () => {
   if (engine.mounter.letter && engine.mounter.mode !== 'rclone') { const L = engine.mounter.letter; await engine.unmount(); await doMount(L); }
   return true;
 }));
-ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(`${engine.mounter.letter}:\\`); }));
+ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(mountPath(engine.mounter.letter)); }));
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
@@ -283,9 +286,11 @@ ipcMain.handle('limparChaveApi', wrap(() => engine.clearApiKey()));
 const LOGIN_ITEM = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] };
 ipcMain.handle('opcoes', wrap(() => ({
   autoMount: config.autoMount !== false,
-  autoStart: app.getLoginItemSettings(LOGIN_ITEM).openAtLogin,
+  autoStart: process.platform !== 'linux' && app.getLoginItemSettings(LOGIN_ITEM).openAtLogin,
+  platform: process.platform,
   cacheSizeGB: config.cacheSizeGB || 10,
-  miniaturas: config.miniaturas !== false,
+  volumeLabel: config.volumeLabel || 'Tele2Drive',
+  miniaturas: isWindows && config.miniaturas === true,
   modoEnvio: config.modoEnvio === 'cache' ? 'cache' : 'direto',
   cachePreviasMB: engine._limitePrevias(),
   pastaCache: engine._pastaCache(),
@@ -293,13 +298,16 @@ ipcMain.handle('opcoes', wrap(() => ({
   portable: !!portableDir,
 })));
 ipcMain.handle('salvarOpcoes', wrap(async (o) => {
+  const volumeLabel = 'volumeLabel' in o ? normalizeVolumeLabel(o.volumeLabel) : (config.volumeLabel || 'Tele2Drive');
+  const labelChanged = volumeLabel !== (config.volumeLabel || 'Tele2Drive');
+  config.volumeLabel = volumeLabel;
   if ('autoMount' in o) config.autoMount = !!o.autoMount;
   if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
   if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
-  if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
+  if ('autoStart' in o && process.platform !== 'linux') app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
   saveConfig(config);
   const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
-  if (remontar) {
+  if (remontar || (labelChanged && engine.mounter.mode === 'rclone' && process.platform !== 'linux')) {
     const ocupado = engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando');
     if (ocupado) return { remontar: 'depois' };
     const L = engine.mounter.letter;

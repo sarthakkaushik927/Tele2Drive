@@ -28,6 +28,13 @@ const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
   assert.strictEqual(maxSimult, 4, 'leitura contínua (cópia) acelera para 4 em paralelo');
   console.log('OK: ler o começo baixa 1-2 pedaços; cópia continua em 4 paralelos');
 
+  if (process.platform !== 'win32' || !fs.existsSync(EXE)) {
+    assert.strictEqual(regiaoIconesPE(Buffer.from('not an executable')), null);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    console.log('OK: streaming checks; Windows PE and shell fixtures unavailable');
+    process.exit(0);
+  }
+
   // ---------- região dos ícones de um .exe de verdade ----------
   const exe = fs.readFileSync(EXE);
   const r = regiaoIconesPE(exe.subarray(0, MB));
@@ -37,6 +44,11 @@ const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
 
   // .exe grande (ícones no fim): ao abrir a pasta, busca o começo E o pedaço dos ícones; depois vem do disco
   const ELECTRON = path.join(__dirname, '..', 'node_modules', 'electron', 'dist', 'electron.exe');
+  if (!fs.existsSync(ELECTRON) && process.argv.includes('--offline')) {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    console.log('OK: Windows PE checks; Electron executable fixture unavailable');
+    process.exit(0);
+  }
   const fd = fs.openSync(ELECTRON, 'r');
   const tamGrande = fs.fstatSync(fd).size;
   const lerArq = (o, n) => { const b = Buffer.alloc(Math.min(n, tamGrande - o)); fs.readSync(fd, b, 0, b.length, o); return b; };
@@ -65,6 +77,13 @@ const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
   assert.ok((await ler(pe.inicio, pe.inicio + 999)).equals(grande.subarray(pe.inicio, pe.inicio + 1000)));
   assert.deepStrictEqual(baixados, [], 'cabeçalho e ícones vieram do cache em disco');
   console.log('OK: .exe — começo e pedaço dos ícones pré-carregados e guardados');
+  fs.closeSync(fd);
+
+  if (process.argv.includes('--offline')) {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    console.log('OK: offline icon tests (live Windows Shell extraction intentionally skipped)');
+    process.exit(0);
+  }
 
   // ---------- pré-carregador do Windows (thumbcache/iconcache) ----------
   const pasta = path.join(tmp, 'unidade');
@@ -77,15 +96,20 @@ const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
   const raiz = pasta.slice(2).replace(/\\/g, '/'); // sem "C:"
   const nodes = new Map();
   for (const a of [...arqs, 'nota.txt']) nodes.set(a, { type: 'file', path: `${raiz}/${a}`, size: 10, mtime: 1 });
-  const m = new Miniaturas({ dir: tmp, index: { nodes }, letra: () => pasta[0] });
+  const index = { nodes, get: (p) => [...nodes.values()].find((n) => n.path === p) };
+  const m = new Miniaturas({ dir: tmp, index, letra: () => pasta[0] });
   m.iniciar(0);
+  m.priorizar([...nodes.values()]);
   for (let i = 0; i < 900 && (m.info().feitos < arqs.length); i++) await sleep(100);
   const inf = m.info();
   m.parar();
   assert.strictEqual(inf.total, arqs.length, 'só arquivos com ícone/miniatura entram');
   assert.strictEqual(inf.feitos, arqs.length, 'gerou ícones/miniaturas');
-  const m2 = new Miniaturas({ dir: tmp, index: { nodes }, letra: () => pasta[0] });
+  const m2 = new Miniaturas({ dir: tmp, index, letra: () => pasta[0] });
+  m2.iniciar();
+  m2.priorizar([...nodes.values()]);
   assert.strictEqual(m2._candidatos().length, 0, 'não refaz depois de reiniciar');
+  m2.parar();
   console.log(`OK: pré-carregador gerou ${inf.feitos} ícones/miniaturas pelo Windows`);
 
   fs.rmSync(tmp, { recursive: true, force: true });

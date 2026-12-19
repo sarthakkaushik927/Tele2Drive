@@ -11,6 +11,24 @@ module.exports = {
   // baked into the packaged package.json; main.js uses it to pick a separate data folder
   extraMetadata: { variant: 'public' },
   productName: 'Tele2Drive Public',
+  extraResources: [{
+    from: 'vendor',
+    to: 'vendor',
+    filter: ['rclone.exe', 'rclone', 'rclone-x64', 'rclone-arm64', 'winfsp.msi', 'LICENSE*'],
+  }],
+  mac: {
+    icon: 'assets/icon.png',
+    category: 'public.app-category.utilities',
+    target: 'dmg',
+    identity: null,
+    artifactName: 'Tele2Drive-Public-macOS.${ext}',
+  },
+  linux: {
+    icon: 'assets/icon.png',
+    category: 'Utility',
+    target: 'AppImage',
+    artifactName: 'Tele2Drive-Public-Linux.${ext}',
+  },
   files: [
     ...base.files,
     '!src/chave-api.dat',
@@ -18,11 +36,11 @@ module.exports = {
   nsis: {
     ...base.nsis,
     shortcutName: 'Tele2Drive Public',
-    artifactName: 'Tele2Drive-Public-${version}-setup.${ext}',
+    artifactName: 'Tele2Drive-Public-Setup.${ext}',
   },
   portable: {
     ...base.portable,
-    artifactName: 'Tele2Drive-Public-${version}-portable.${ext}',
+    artifactName: 'Tele2Drive-Public-Portable.${ext}',
   },
   directories: {
     ...base.directories,

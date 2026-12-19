@@ -13,8 +13,10 @@ const path = require('path');
 const os = require('os');
 
 const EXT = /\.(jpe?g|png|gif|webp|bmp|heic|tiff?|mp4|mkv|mov|avi|wmv|webm|m4v|3gp|mp3|m4a|flac|wma|pdf|docx|xlsx|pptx|exe|epub|psd|svg)$/i;
-const LOTE = 40;
-const SEM_RESPOSTA = 3 * 60 * 1000; // arquivo travado: pula
+const LOTE = 8;
+const SEM_RESPOSTA = 30000;
+const INTERVALO = 30000;
+const MAX_FEITOS = 20000;
 const VALIDADE = 30 * 24 * 3600 * 1000; // refaz depois de 30 dias (o Windows pode ter limpado o cache dele)
 
 // Só ASCII (o PowerShell 5.1 lê .ps1 sem BOM como ANSI).
@@ -83,6 +85,8 @@ class Miniaturas {
     this.prioridade = [];
     this.ativo = false;
     this.proc = null;
+    this._cycling = false;
+    this._generation = 0;
     this.atual = null;
     this._info = { feitos: 0, total: 0 };
   }
@@ -90,14 +94,15 @@ class Miniaturas {
   iniciar(atraso = 45000) {
     if (this.ativo) return;
     this.ativo = true;
-    clearTimeout(this._t1);
-    this._t1 = setTimeout(() => this._ciclo(), atraso);
-    this._t = setInterval(() => this._ciclo(), 10 * 60 * 1000); // arquivos novos
+    this._agendar(atraso);
   }
 
   parar() {
     this.ativo = false;
-    clearTimeout(this._t1); clearTimeout(this._t2); clearInterval(this._t);
+    this._generation++;
+    clearTimeout(this._t1);
+    this._t1 = null;
+    this.prioridade = [];
     this._matar();
     this._salvar();
     this.onChange();
@@ -105,8 +110,17 @@ class Miniaturas {
 
   _matar() {
     const p = this.proc;
-    this.proc = null;
-    if (p && p.pid) { try { p.kill(); } catch {} spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {}); }
+    // Keep ownership until the child actually closes. A blocked shell extension
+    // must not result in multiple PowerShell workers competing for the drive.
+    if (p && p.pid) { try { p.kill(); } catch {} }
+  }
+
+  _agendar(atraso = INTERVALO) {
+    if (!this.ativo || this._cycling || this._t1) return;
+    this._t1 = setTimeout(() => {
+      this._t1 = null;
+      this._ciclo().catch((e) => this.log('Thumbnails:', e.message));
+    }, atraso);
   }
 
   /** Pasta aberta agora: os arquivos dela passam na frente. */
@@ -116,29 +130,28 @@ class Miniaturas {
     if (!novos.length) return;
     const ja = new Set(novos);
     this.prioridade = novos.concat(this.prioridade.filter((p) => !ja.has(p))).slice(0, 500);
-    if (!this.proc) { clearTimeout(this._t1); this._t1 = setTimeout(() => this._ciclo(), 3000); }
+    this._agendar();
   }
 
   _candidatos() {
-    const todos = [];
-    for (const n of this.index.nodes.values()) if (n.type === 'file' && n.size > 0 && EXT.test(n.path)) todos.push(n);
-    const pend = todos.filter((n) => !this.feitos.has(chave(n)));
-    this._info = { feitos: todos.length - pend.length, total: todos.length };
-    const porPath = new Map(pend.map((n) => [n.path, n]));
+    const agora = Date.now();
+    for (const [k, t] of this.feitos) if (agora - t >= VALIDADE) this.feitos.delete(k);
     const lote = [];
-    for (const p of this.prioridade) { const n = porPath.get(p); if (n) { lote.push(n); porPath.delete(p); } if (lote.length >= LOTE) break; }
-    this.prioridade = this.prioridade.filter((p) => porPath.has(p));
-    if (lote.length < LOTE) {
-      const resto = [...porPath.values()].sort((a, b) => (b.mtime || 0) - (a.mtime || 0)); // mais recentes primeiro
-      lote.push(...resto.slice(0, LOTE - lote.length));
+    while (this.prioridade.length && lote.length < LOTE) {
+      const n = this.index.get(this.prioridade.shift());
+      if (n && n.type === 'file' && n.size > 0 && EXT.test(n.path) && !this.feitos.has(chave(n))) lote.push(n);
     }
+    this._info = { feitos: this.feitos.size, total: this.feitos.size + lote.length + this.prioridade.length };
     return lote;
   }
 
   async _ciclo() {
-    if (!this.ativo || this.proc) return;
+    if (!this.ativo || this._cycling) return;
     const L = this.letra();
     if (!L) return;
+    const generation = this._generation;
+    this._cycling = true;
+    try {
     const lote = this._candidatos();
     this.onChange();
     if (!lote.length) return;
@@ -149,6 +162,7 @@ class Miniaturas {
       await fsp.writeFile(lista, lote.map((n) => `${L}:` + n.path.replace(/\//g, '\\')).join('\r\n'), 'utf8');
     } catch (e) { this.log('Thumbnails: could not prepare:', e.message); return; }
 
+    if (!this.ativo || generation !== this._generation || this.letra() !== L) return;
     const proc = spawn(this.ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Lista', lista], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     this.proc = proc;
     try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
@@ -165,7 +179,6 @@ class Miniaturas {
         else if ((m = /^R (\d+)/.exec(linha))) { marcar(Number(m[1])); this.onChange(); }
       }
     });
-    let acordar = null;
     const vigia = setInterval(() => {
       if (Date.now() - ultimo <= SEM_RESPOSTA) return;
       clearInterval(vigia);
@@ -173,20 +186,22 @@ class Miniaturas {
       this.log('Thumbnails: file took too long, skipping:', (lote[i] && lote[i].path) || '?');
       marcar(i);
       this._matar();
-      // um processo preso numa leitura da unidade pode demorar a sair: segue a vida depois de 30 s
-      setTimeout(() => acordar && acordar(), 30000);
-    }, 10000);
-    proc.on('error', () => {});
-    await new Promise((r) => { acordar = r; proc.on('exit', r); });
+    }, 5000);
+    proc.on('error', (e) => this.log('Thumbnails:', e.message));
+    await new Promise((r) => proc.once('close', r));
     clearInterval(vigia);
     if (this.proc === proc) this.proc = null;
     this.atual = null;
     this._salvar();
     this.onChange();
-    if (this.ativo && this.letra()) { clearTimeout(this._t2); this._t2 = setTimeout(() => this._ciclo(), 1500); }
+    } finally {
+      this._cycling = false;
+      if (this.prioridade.length && this.letra()) this._agendar();
+    }
   }
 
   _salvar() {
+    while (this.feitos.size > MAX_FEITOS) this.feitos.delete(this.feitos.keys().next().value);
     try { fs.writeFileSync(this.arqFeitos, JSON.stringify(Object.fromEntries(this.feitos))); } catch {}
   }
 

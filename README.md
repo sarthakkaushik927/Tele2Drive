@@ -5,8 +5,8 @@
 <h1 align="center">Tele2Drive</h1>
 
 <p align="center">
-  <b>Turn Telegram into an unlimited drive on Windows.</b><br>
-  A drive letter in File Explorer (e.g. <code>T:</code>) with everything stored in a private channel of your own Telegram account.
+  <b>Turn Telegram into a drive on Windows, macOS and Linux.</b><br>
+  Browse your files in your file manager with everything stored in a private channel of your own Telegram account.
 </p>
 
 <p align="center">
@@ -30,8 +30,8 @@
 
 ## What it is
 
-Tele2Drive mounts Telegram as a **disk drive** on Windows. After signing in, a drive letter
-appears in File Explorer, just like a USB stick: you copy, open, rename and delete files normally.
+Tele2Drive mounts Telegram as a **disk drive**. After signing in, a drive letter appears in Windows
+File Explorer, or a `~/Tele2Drive` folder on macOS and Linux.
 Behind the scenes each file becomes a message in a private channel named **Tele2Drive**, created
 automatically in your own account.
 
@@ -44,14 +44,15 @@ space with no file-size limit**.
 | File | What it is |
 |---|---|
 | [**Tele2Drive-Public-Setup.exe**](../../releases/latest/download/Tele2Drive-Public-Setup.exe) | Installs with a shortcut, starts with Windows and installs WinFsp |
-| [**Tele2Drive-Public-Portable.exe**](../../releases/latest/download/Tele2Drive-Public-Portable.exe) | Runs without installing; keeps data in the `Tele2Drive-dados` folder next to the .exe |
+| [**Tele2Drive-Public-macOS.dmg**](../../releases/latest/download/Tele2Drive-Public-macOS.dmg) | Universal macOS disk image; requires macFUSE (experimental) |
+| [**Tele2Drive-Public-Linux.AppImage**](../../releases/latest/download/Tele2Drive-Public-Linux.AppImage) | Linux x64 AppImage; requires FUSE (experimental) |
 
-Both builds ship **without a Telegram app key**: on first run you paste your own `api_id`/`api_hash`
+All releases ship **without a Telegram app key**: on first run you paste your own `api_id`/`api_hash`
 from [my.telegram.org](https://my.telegram.org) (*API development tools*) — see
 [Telegram app key](#telegram-app-key-api_id--api_hash) below.
 
-Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows "Windows protected
-your PC", click **More info › Run anyway** (the program has no paid code-signing certificate).
+Requirements: Windows 10/11 x64, macOS with macFUSE, or Linux x64 with FUSE, plus a Telegram account.
+The packages are unsigned. macOS and Linux support is experimental until real-device mounting and upload tests pass.
 
 ## Features
 
@@ -59,10 +60,9 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
 - **Saved login:** signs in by itself on start and after a reboot; without internet it keeps
   retrying instead of losing the session.
 - **Drive in File Explorer:** drive letter of your choice, mounted automatically.
-- **Direct upload, no filling up C:** files copied to the drive go straight to Telegram with no
-  temporary copy and no disk cache. It can be slower, but it uses no local space. If you prefer
-  the fast copy (and direct editing of files), turn on **Options › Cache on disk** and pick the
-  cache size and folder, including on another disk.
+- **Write cache:** files are staged locally to support normal file-manager seeking and resizing,
+  then uploaded as soon as the file closes. Full cache mode also caches reads. Choose the cache
+  location and size in Options. Pending uploads remain on disk until Telegram confirms them.
 - **Optional encryption:** enable it in Options and every file is encrypted on your PC (AES-256)
   before it goes to Telegram. Only a scrambled file with a random name remains there — nobody can
   open it, not even Telegram itself. It only opens through Tele2Drive, with your account and your
@@ -77,8 +77,8 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
   each private channel created on your phone becomes a folder. Works both ways, renaming included.
 - **Several computers:** sign in with the same account on another PC and the drive looks the same;
   changes are merged instead of one PC overwriting the other.
-- **Fast icons and thumbnails:** a load cache (size of your choice, from off up to 10 GB) plus
-  background pre-loading of thumbnails for photos, videos, PDFs, documents and program icons.
+- **Fast icons and thumbnails:** a bounded read cache and optional Windows thumbnail preparation
+  for opened folders, disabled by default to reduce background load.
 - **System tray:** closing the window does not unmount anything; the app keeps running quietly.
 - **Update notice:** once a day the app asks GitHub whether a newer release exists and shows a
   banner with a link to it. Nothing is downloaded or installed automatically.
@@ -87,7 +87,7 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
 ## How it works
 
 ```
-Windows Explorer ──► T: (WinFsp + rclone; direct upload, no disk cache)
+File manager ───────► Mounted drive (rclone + platform mount driver)
                           │ WebDAV on 127.0.0.1 (random port + token)
                           ▼
                  built-in server (src/webdav.js)
@@ -96,10 +96,10 @@ Windows Explorer ──► T: (WinFsp + rclone; direct upload, no disk cache)
                  Telegram — private channel "Tele2Drive"   (src/telegram.js, GramJS/MTProto)
 ```
 
-- Every file becomes a message (document) in the private channel; anything above 1.9 GB is split
+- Every file becomes a message (document) in the private channel; anything above 256 MiB is split
   into parts.
-- **Streaming upload:** the bytes Windows copies are sent to Telegram in 512 KB chunks, several at
-  a time, with no temporary file. A file only enters the index after Telegram confirms it.
+- **Streaming upload:** staged bytes are sent to Telegram in 512 KiB chunks, several at
+  a time. A file only enters the index after Telegram confirms it.
 - **Encryption (optional):** AES-256-CTR per file with a random master key. The index only holds
   that key "wrapped" by your password (scrypt + AES-256-GCM); on the PC it is protected by Windows
   (DPAPI). CTR mode allows opening any slice (video, thumbnail) without downloading the whole file.
@@ -164,9 +164,9 @@ sign in with the same account and the drive comes back.
 **What is it not good for?** Files that change all the time (databases, an installed game). Use it
 to store and read: photos, videos, documents, installers, courses and backups.
 
-**Why did copying get slower?** Since 0.10 the copy goes **straight** to Telegram without passing
-through a cache on C:. The Windows progress bar shows the real upload speed. If you prefer the fast
-copy, choose **Options › Cache on disk**.
+**Why does uploading take time?** Files are staged in the configured write cache and sent to
+Telegram after closing. Throughput depends on the Telegram connection and server response. Use
+the transfer status to confirm the upload has completed before removing the original file.
 
 **What if I forget the encryption password?** Encrypted files cannot be recovered by anyone.
 That is why it is optional and off by default. Write the password down somewhere safe.
@@ -176,12 +176,13 @@ Windows mode, limited to 50 MB per file.
 
 ## Build from source
 
-Requires **Node.js 20+** and Windows.
+Requires **Node.js 24** and Corepack (pnpm is pinned in `package.json`).
 
 ```bash
-git clone https://github.com/dimzfrantic/tele2drive.git
+git clone https://github.com/sarthakkaushik927/Tele2Drive.git
 cd tele2drive
-npm install
+corepack enable
+corepack pnpm install --frozen-lockfile
 ```
 
 1. **Telegram app key:** create an app at [my.telegram.org](https://my.telegram.org) → *API
@@ -194,13 +195,20 @@ npm install
    - `vendor/rclone.exe` — [rclone for Windows 64-bit](https://rclone.org/downloads/) (MIT)
    - `vendor/winfsp.msi` — [WinFsp 2.x](https://github.com/winfsp/winfsp/releases) (GPLv3 with
      FLOSS exception)
-3. Run and build:
+3. Run and build (download the matching verified vendor binaries with `python build/fetch-vendor.py windows`, `macos`, or `linux`):
    - `rodar.bat` — open in development mode
-   - `npm test` — test suites (the real drive test needs WinFsp installed)
-   - `npm run dist:personal` — installer + portable into `dist\` (app key embedded)
-   - `npm run dist:public` — installer + portable into `dist-public\` (no app key; the user enters
+   - `corepack pnpm test:ci` — lint, offline and HTTP integration tests
+   - `corepack pnpm test` — includes the real Windows drive test (requires WinFsp)
+   - `corepack pnpm dist:personal` — Windows local build with app key embedded
+   - `corepack pnpm dist:public` — public package into `dist-public/` (no app key; the user enters
      their own)
-   - `npm run dist` — both
+   - `corepack pnpm dist` — both
+
+### Automated releases
+
+Every push to `main` runs Windows, macOS and Linux build shards in parallel. After all three pass,
+GitHub Actions publishes a new latest release with the three packages and removes previous CI releases
+and temporary build artifacts. Pull requests build and test without publishing. Releases are unsigned.
 
 Helper scripts:
 
@@ -220,7 +228,7 @@ Build notes, the differences against upstream and the known limitations are in
 | Folder / file | What it is |
 |---|---|
 | `main.js`, `preload.js` | Electron main process, tray and the safe bridge to the UI |
-| `renderer/` | interface (HTML, CSS, JS) |
+| `renderer/` | React/TSX interface, Tailwind CSS and renderer controller |
 | `src/engine.js` | ties everything together: login, index, server, mount, sync |
 | `src/telegram.js` | Telegram connection (GramJS), chunked upload/download, preview cache |
 | `src/webdav.js` | local WebDAV server the drive talks to |

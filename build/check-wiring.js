@@ -4,8 +4,8 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
-const js = fs.readFileSync(path.join(root, 'renderer', 'app.js'), 'utf8');
+const html = fs.readFileSync(path.join(root, 'renderer', 'App.tsx'), 'utf8');
+const js = fs.readFileSync(path.join(root, 'renderer', 'controller.js'), 'utf8');
 const engine = fs.readFileSync(path.join(root, 'src', 'engine.js'), 'utf8');
 const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
 const preload = fs.readFileSync(path.join(root, 'preload.js'), 'utf8');

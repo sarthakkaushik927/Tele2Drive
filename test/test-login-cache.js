@@ -72,6 +72,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.ok(tg2.previas.info().arquivos >= 2);
   await tg2.previas.limpar();
   assert.strictEqual(tg2.previas.info().arquivos, 0);
+  // Simultaneous Explorer requests for the same region share one download and
+  // one cache insertion; a dropped background request cannot leak its queue key.
+  baixados = [];
+  await Promise.all(Array.from({ length: 12 }, () => ler(tg2, video.parts[0], 0, 1000)));
+  assert.deepStrictEqual(baixados, [0]);
+  assert.strictEqual(tg2.previas.info().bytes, MB);
+  tg2._activeUploads = 1;
+  tg2.preaquecer([{ path: '/v/another.mp4', parts: [{ msgId: 99, size: MB }] }]);
+  assert.strictEqual(tg2._filaPrev.length, 0, 'preview work must yield to uploads');
+  tg2._activeUploads = 0;
+  const lots = Array.from({ length: 200 }, (_, i) => ({ path: `/v/${i}.mp4`, parts: [{ msgId: i + 100, size: MB }] }));
+  for (let i = 0; i < lots.length; i += 16) tg2.preaquecer(lots.slice(i, i + 16));
+  assert.ok(tg2._filaPrev.length <= 32 && tg2._naFila.size <= 33, 'prefetch queue must stay bounded');
+  await tg2.disconnect();
+  for (let i = 0; i < 50 && tg2._trabalhando; i++) await sleep(20);
+  assert.strictEqual(tg2._filaPrev.length, 0);
   console.log('OK: cache de carregamento (prévias) em disco');
 
   fs.rmSync(tmp, { recursive: true, force: true });

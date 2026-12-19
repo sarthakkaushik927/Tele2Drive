@@ -32,6 +32,7 @@ class IndexStore {
   }
 
   _reset() {
+    this._stats = null;
     this.nodes.clear(); this.children.clear();
     this.meta = {};
     const now = Date.now();
@@ -256,11 +257,14 @@ class IndexStore {
   }
 
   stats() {
+    if (this._stats && this._stats.rev === this.rev) return { ...this._stats.value };
     let files = 0, dirs = 0, bytes = 0;
     for (const n of this.nodes.values()) {
       if (n.type === 'file') { files++; bytes += n.size || 0; } else dirs++;
     }
-    return { files, dirs: dirs - 1, bytes };
+    const value = { files, dirs: dirs - 1, bytes };
+    this._stats = { rev: this.rev, value };
+    return { ...value };
   }
 }
 

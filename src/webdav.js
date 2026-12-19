@@ -7,7 +7,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { norm, parentOf, baseOf, tagParte: tagMsg } = require('./index-store');
 
-const PART_SIZE = 1900 * 1024 * 1024; // abaixo do limite de 2 GB por arquivo do Telegram
+// Telegram retains partially uploaded chunks for a limited time. Finalize smaller
+// documents so a slow connection doesn't have to keep an entire 2 GB upload alive.
+const PART_SIZE = 256 * 1024 * 1024;
 const FAKE_TOTAL = 1024 ** 5; // 1 PB: o Windows mostra a unidade como "infinita"
 
 const esc = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
@@ -240,7 +242,7 @@ class DriveServer {
     if (existing && existing.type === 'dir') { await this._readBody(req); res.writeHead(405); return res.end(); }
 
     // Envio direto: o que chega da unidade vai na hora para o Telegram, sem passar por arquivo no disco.
-    // Arquivos acima de 1,9 GB viram várias mensagens (limite de 2 GB por arquivo do Telegram).
+    // Large files are split into independent Telegram documents, finalized one at a time.
     const name = baseOf(p);
     const cl = req.headers['content-length'];
     const total = cl !== undefined && /^\d+$/.test(cl) ? Number(cl) : null;
@@ -249,6 +251,7 @@ class DriveServer {
     const parts = [];
     const t = this._track('enviando', name, total || 0);
     let ref = null, envio = null, noEnvio = 0, enviadoAntes = 0;
+    let old;
     try {
       ref = this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null;
       const abrir = () => {
@@ -270,9 +273,12 @@ class DriveServer {
         envio = null;
       };
       let fim = false;
-      req.on('aborted', () => { fim = true; });
+      const abort = () => { fim = true; if (envio) envio.cancelar(); };
+      req.once('aborted', abort);
+      if (req.aborted) abort();
       for await (let chunk of req) {
         while (chunk.length) {
+          if (fim || req.aborted) throw new Error('Upload cancelled');
           if (!envio) abrir();
           const take = Math.min(chunk.length, PART_SIZE - noEnvio);
           await envio.escrever(chunk.subarray(0, take));
@@ -283,8 +289,12 @@ class DriveServer {
       }
       if (fim || req.aborted) throw new Error('Upload cancelled');
       if (envio && noEnvio > 0) await fechar();
+      if (fim || req.aborted) throw new Error('Upload cancelled');
       const recebido = parts.reduce((a, x) => a + x.size, 0);
       if (total !== null && recebido !== total) throw new Error(`Incomplete upload (${recebido} of ${total} bytes)`);
+      // Publish only after every part has been finalized in Telegram. If indexing
+      // fails (for example, the parent folder vanished), clean up the new parts.
+      old = this.index.putFile(p, { size: recebido, parts });
     } catch (e) {
       if (envio) envio.cancelar();
       // desfaz o que já subiu
@@ -296,7 +306,6 @@ class DriveServer {
 
     // grava no índice e apaga a versão antiga (se ninguém mais usa)
     const size = parts.reduce((a, x) => a + x.size, 0);
-    const old = this.index.putFile(p, { size, parts });
     const seg = Math.max((Date.now() - t.started) / 1000, 0.1);
     this.log(`Sent to Telegram: ${p} (${(size / 1048576).toFixed(1)} MB in ${Math.round(seg)} s${chave ? ', encrypted' : ''})`);
     await this._deleteOrphans(old, this.carenciaApagar);

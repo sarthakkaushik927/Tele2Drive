@@ -1,19 +1,23 @@
 {
   "name": "tele2drive",
   "version": "0.11.1",
-  "description": "Tele2Drive - use Telegram as an unlimited drive on Windows",
+  "description": "Tele2Drive - use Telegram as a drive on Windows, macOS and Linux",
   "main": "main.js",
   "author": "dimzfrantic",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "scripts": {
-    "start": "electron .",
-    "test": "node test/test-envio-cifra.js && node test/test-sync.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-icones.js && node test/test-parent-folder.js && node test/test-atualizacao.js && node test/test-drive.js",
-    "test:ui": "electron build/verify-login-flow.js && electron build/verify-update-banner.js",
-    "dist": "npm run dist:personal && npm run dist:public",
+    "build:renderer": "esbuild renderer/entry.tsx --bundle --format=esm --target=es2022 --minify --outfile=renderer/bundle.js && tailwindcss -i renderer/tailwind.css -o renderer/tailwind.generated.css --minify",
+    "start": "corepack pnpm build:renderer && electron .",
+    "lint": "oxlint src main.js preload.js renderer build test",
+    "test:offline": "node test/test-envio-cifra.js && node test/test-sync.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-icones.js --offline && node test/test-parent-folder.js && node test/test-atualizacao.js && node test/test-large-upload.js",
+    "test:ci": "corepack pnpm lint && corepack pnpm test:offline && node test/test-drive.js --http-only && node build/check-wiring.js",
+    "test": "corepack pnpm test:offline && node test/test-icones.js && node test/test-drive.js",
+    "test:ui": "corepack pnpm build:renderer && electron build/verify-login-flow.js && electron build/verify-update-banner.js",
+    "dist": "corepack pnpm dist:personal && corepack pnpm dist:public",
     "clean": "node build/limpar.js",
-    "dist:personal": "node build/limpar-dist.js && electron-builder --win nsis portable && node build/limpar-dist.js && node build/limpar.js",
-    "dist:public": "node build/limpar-dist.js && electron-builder --win nsis portable --config build/public.config.js && node build/limpar-dist.js && node build/limpar.js"
+    "dist:personal": "corepack pnpm build:renderer && node build/limpar-dist.js && electron-builder --win nsis portable --publish never && node build/limpar-dist.js && node build/limpar.js",
+    "dist:public": "corepack pnpm build:renderer && node build/limpar-dist.js && electron-builder --config build/public.config.js --publish never && node build/limpar-dist.js && node build/limpar.js"
   },
   "build": {
     "appId": "com.dimzfrantic.tele2drive",
@@ -23,7 +27,10 @@
       "main.js",
       "preload.js",
       "src/**",
-      "renderer/**",
+      "renderer/index.html",
+      "renderer/style.css",
+      "renderer/bundle.js",
+      "renderer/tailwind.generated.css",
       "assets/**"
     ],
     "extraResources": [
@@ -66,10 +73,21 @@
   "dependencies": {
     "big-integer": "^1.6.52",
     "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "telegram": "^2.26.22"
   },
   "devDependencies": {
-    "electron": "^45.5.0",
-    "electron-builder": "^26.18.0"
-  }
+    "@tailwindcss/cli": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "oxlint": "^1.98.0",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  },
+  "packageManager": "pnpm@12.30.1"
 }

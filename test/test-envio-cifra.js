@@ -91,6 +91,30 @@ function get(port, p, range) {
   // ---------- envio direto pelo servidor da unidade ----------
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdenvio-'));
   const tg = new TelegramStorage({ apiId: 1, apiHash: 'a'.repeat(32), session: '' });
+  // Invalid part parameters are permanent: fail immediately and free the upload slot.
+  let failedAttempts = 0;
+  tg.client.getSender = async () => ({ send: async () => {
+    failedAttempts++;
+    throw Object.assign(new Error('FILE_PARTS_INVALID'), { errorMessage: 'FILE_PARTS_INVALID' });
+  } });
+  const bad = tg.novoEnvio({ nome: 'bad.bin', tamanho: 1 });
+  await bad.escrever(Buffer.from([1]));
+  await assert.rejects(bad.concluir(''), /FILE_PARTS_INVALID/);
+  assert.strictEqual(failedAttempts, 1);
+  assert.strictEqual(tg._activeUploads, 0);
+
+  // A false acknowledgement is not a successful upload. Retry it and account for
+  // progress only once after Telegram actually accepts the part.
+  let attempts = 0, progress = 0;
+  tg.client.getSender = async () => ({ send: async () => ++attempts > 1 });
+  tg.client.sendFile = async () => ({ id: 1 });
+  const retried = tg.novoEnvio({ nome: 'retry.bin', tamanho: 1, onProgress: (n) => { progress = n; } });
+  await retried.escrever(Buffer.from([1]));
+  assert.strictEqual((await retried.concluir('')).size, 1);
+  assert.strictEqual(attempts, 2);
+  assert.strictEqual(progress, 1);
+  assert.strictEqual(tg._activeUploads, 0);
+  console.log('OK: upload retry, acknowledgement and cancellation accounting');
   const reg = telegramFalso(tg);
   const index = new IndexStore(path.join(tmp, 'indice.json'));
   let chaveAtiva = null;

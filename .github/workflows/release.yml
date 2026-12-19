@@ -1,0 +1,107 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tele2drive-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-latest
+            args: --win nsis --x64
+            asset: Tele2Drive-Public-Setup.exe
+          - platform: macos
+            runner: macos-15
+            args: --mac dmg --universal
+            asset: Tele2Drive-Public-macOS.dmg
+          - platform: linux
+            runner: ubuntu-latest
+            args: --linux AppImage --x64
+            asset: Tele2Drive-Public-Linux.AppImage
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Enable pinned pnpm
+        run: corepack enable
+      - name: Install dependencies
+        run: corepack pnpm install --frozen-lockfile
+      - name: Build renderer
+        run: corepack pnpm build:renderer
+      - name: Lint and test
+        run: corepack pnpm test:ci
+      - name: Download vendor binaries
+        run: python build/fetch-vendor.py ${{ matrix.platform }}
+      - name: Package public application
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: corepack pnpm exec electron-builder ${{ matrix.args }} --config build/public.config.js --publish never
+      - name: Verify app bundle
+        run: node build/verify-release.js
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: ${{ matrix.platform }}
+          path: dist-public/${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  release:
+    name: Publish latest release
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish and retain only the latest release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq '.commit.sha')" = "$GITHUB_SHA"
+          test -s release-assets/Tele2Drive-Public-Setup.exe
+          test -s release-assets/Tele2Drive-Public-macOS.dmg
+          test -s release-assets/Tele2Drive-Public-Linux.AppImage
+          version=$(node -p "require('./package.json').version")
+          tag="v${version}-ci.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" release-assets/* --target "$GITHUB_SHA" --draft \
+            --title "Tele2Drive ${version} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Built from commit $GITHUB_SHA. Windows x64, macOS universal, Linux x64."
+          gh release edit "$tag" --draft=false --latest
+          while IFS= read -r old; do
+            if [[ "$old" != "$tag" && "$old" == *-ci.* ]]; then
+              gh release delete "$old" --cleanup-tag --yes
+            fi
+          done < <(gh release list --limit 100 --json tagName --jq '.[].tagName')
+          while IFS= read -r artifact; do
+            gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$artifact"
+          done < <(gh api --paginate "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id')

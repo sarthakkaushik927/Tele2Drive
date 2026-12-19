@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const { IndexStore } = require('./index-store');
 const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
-const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
+const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo, mountPath } = require('./mount');
 const { lerChaveEmbutida } = require('./chave-api');
 const QRCode = require('qrcode');
 const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
@@ -78,7 +78,8 @@ class Engine {
       phone: this._phone || '',
       qr: this.qr,
       channel: this.config.channel ? { title: this.config.channel.title } : null,
-      mounted: this.mounter.letter ? { letter: this.mounter.letter, mode: this.mounter.mode } : null,
+      mounted: this.mounter.letter ? { letter: this.mounter.letter, mode: this.mounter.mode, path: mountPath(this.mounter.letter) } : null,
+      platform: process.platform,
       letter: this.config.letter || 'T',
       cacheSizeGB: this.config.cacheSizeGB || 10,
       modoEnvio: this.config.modoEnvio === 'cache' ? 'cache' : 'direto',
@@ -94,7 +95,7 @@ class Engine {
       dataDir: this.dataDir,
       sync: this._syncInfo(),
       previas: this.tg && this.tg.previas ? this.tg.previas.info() : null,
-      miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas !== false },
+      miniaturas: { ...this.miniaturas.info(), ligado: process.platform === 'win32' && this.config.miniaturas === true },
     };
   }
 
@@ -605,11 +606,11 @@ class Engine {
       const pref = this.config.letter || 'T';
       if (!livres.includes(pref) && livres.length) { this.config.letter = livres.includes('T') ? 'T' : livres[livres.length - 1]; this.saveConfig(this.config); }
     }
-    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
+    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: this.config.volumeLabel || 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache', userId: this.user?.id, channelId: this.config.channel?.id });
     this.status = 'montado';
-    if (r.mode === 'rclone' && this.config.miniaturas !== false) this.miniaturas.iniciar();
-    this._limparDisco(r.mode === 'rclone' && this.config.modoEnvio === 'cache');
-    this.log(`Drive ${r.letter}: mounted (${r.mode === 'rclone' ? 'full mode' : 'native mode'}).`);
+    if (process.platform === 'win32' && r.mode === 'rclone' && this.config.miniaturas === true) this.miniaturas.iniciar();
+    this._limparDisco(r.mode === 'rclone');
+    this.log(`Drive ${mountPath(r.letter)} mounted (${r.mode === 'rclone' ? 'full mode' : 'native mode'}).`);
     this._emit();
     return this.state();
   }
@@ -618,13 +619,7 @@ class Engine {
   async _limparDisco(emUso) {
     try {
       // no modo com cache, a pasta da montagem atual é a mais nova: mantém só ela
-      let manter = null;
-      if (emUso) {
-        const d = path.join(this.mounter.cacheDir, 'vfs');
-        const ps = await fs.promises.readdir(d).catch(() => []);
-        let maior = 0;
-        for (const p of ps) { const st = await fs.promises.stat(path.join(d, p)).catch(() => null); if (st && st.mtimeMs > maior) { maior = st.mtimeMs; manter = p; } }
-      }
+      const manter = emUso ? this.mounter.cacheRemoteName : null;
       const dirs = new Set([path.join(this.mounter.cacheDir), path.join(this.dataDir, 'cache')]);
       let total = { apagados: 0, bytes: 0, mantidas: 0 };
       for (const d of dirs) { const r = await limparCacheAntigo(d, manter); total.apagados += r.apagados; total.bytes += r.bytes; total.mantidas += r.mantidas; }
@@ -653,7 +648,7 @@ class Engine {
     this.config.miniaturas = !!ligado;
     this.saveConfig(this.config);
     if (!ligado) this.miniaturas.parar();
-    else if (this.mounter.mode === 'rclone') this.miniaturas.iniciar(2000);
+    else if (process.platform === 'win32' && this.mounter.mode === 'rclone') this.miniaturas.iniciar(2000);
     this._emit();
   }
 

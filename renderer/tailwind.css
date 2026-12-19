@@ -1,0 +1,6 @@
+/* Keep the existing desktop theme and use Tailwind utilities without a global reset. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@source "./App.tsx";
+@source "./index.html";

@@ -61,13 +61,17 @@ class TelegramStorage {
     this._filaPrev = [];
     this._naFila = new Set();
     this._trabalhando = 0;
+    this._chunkInflight = new Map();
+    this._chunkActive = 0;
+    this._chunkWaiters = [];
+    this._previewClosed = false;
     this._regioes = new Map(); // chave -> Set(offsets) de ícones de .exe
     this.chave = null; // chave-mestra da criptografia (Opções), quando ligada/desbloqueada
   }
 
   sessionString() { return this.client.session.save(); }
 
-  async connect() { await this.client.connect(); }
+  async connect() { await this.client.connect(); this._previewClosed = false; }
 
   /** true = logado; false = sessão encerrada pelo Telegram; lança erro se for problema de rede. */
   async sessaoValida() {
@@ -211,7 +215,7 @@ class TelegramStorage {
       workers: 8,
       progressCallback: onProgress ? (p) => onProgress(Number(p)) : undefined,
     });
-    this._msgCache.set((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
+    this._rememberMessage((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msg.id, msg);
     return { msgId: msg.id, size };
   }
 
@@ -224,6 +228,14 @@ class TelegramStorage {
     const tg = this;
     const fileId = bigInt.randBetween(bigInt(1), bigInt('9223372036854775807'));
     const cif = cifrar ? novoCifrador(cifrar) : null;
+    tg._activeUploads = (tg._activeUploads || 0) + 1;
+    let encerrado = false;
+    const encerrar = () => {
+      if (encerrado) return;
+      encerrado = true;
+      tg._activeUploads--;
+      if (!tg._activeUploads) setImmediate(() => tg._rodarFila());
+    };
     const conhecido = Number.isFinite(tamanho) && tamanho >= 0;
     let grande = conhecido ? tamanho > UP_GRANDE : null; // null = ainda não sabe
     const totalConhecido = conhecido ? Math.max(1, Math.ceil(tamanho / UP_PARTE)) : -1;
@@ -231,21 +243,26 @@ class TelegramStorage {
     const voando = new Set();
     const mandar = (i, bytes, total) => {
       const p = (async () => {
-        for (let t = 0; ; t++) {
+        for (let t = 0; t < 9; t++) {
           if (cancelado) throw new Error('Upload cancelled');
           let sender;
           try {
             sender = await tg.client.getSender(tg.client.session.dcId);
-            await sender.send(grande
+            const accepted = await sender.send(grande
               ? new Api.upload.SaveBigFilePart({ fileId, filePart: i, fileTotalParts: total, bytes })
               : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes }));
+            if (accepted !== true) throw new Error('Telegram did not accept upload part ' + i);
             enviado += bytes.length;
             if (onProgress) onProgress(enviado);
             return;
           } catch (e) {
-            if (e.seconds) { await new Promise((r) => setTimeout(r, Math.min(e.seconds, 60) * 1000)); continue; }
-            if (t < 8) { await new Promise((r) => setTimeout(r, 1000 * (t + 1))); continue; }
-            throw e;
+            const message = e.errorMessage || e.message || '';
+            if (cancelado || t === 8 || /FILE_PART(S|_SIZE|_INVALID|_EMPTY|_\d+_MISSING)|FILE_ID_INVALID|AUTH_KEY|SESSION_REVOKED/.test(message)) throw e;
+            const seconds = Number(e.seconds) || 0;
+            // Never shorten a Telegram flood wait. Long rate limits cannot be retried here
+            // because the temporary parts of the file may expire in the meantime.
+            if (seconds > 120) throw e;
+            await new Promise((r) => setTimeout(r, (seconds || t + 1) * 1000));
           }
         }
       })();
@@ -254,6 +271,13 @@ class TelegramStorage {
       return p;
     };
     const juntar = (n) => {
+      // A complete contiguous part can go straight to MTProto without a second copy.
+      if (pend[0].length >= n) {
+        const b = pend[0];
+        if (b.length === n) pend.shift(); else pend[0] = b.subarray(n);
+        pendTam -= n;
+        return b.subarray(0, n);
+      }
       const out = Buffer.allocUnsafe(n);
       let o = 0;
       while (o < n) {
@@ -274,12 +298,14 @@ class TelegramStorage {
       };
       while (pronto()) {
         while (voando.size >= UP_PARALELO) await Promise.race(voando).catch(() => {});
+        if (cancelado) throw new Error('Upload cancelled');
         if (erro) throw erro;
         mandar(idx++, juntar(Math.min(UP_PARTE, pendTam)), totalConhecido);
       }
     };
     return {
       async escrever(buf) {
+        if (cancelado) throw new Error('Upload cancelled');
         if (erro) throw erro;
         if (!buf.length) return;
         if (cif) buf = cif.cifrar(buf);
@@ -288,29 +314,34 @@ class TelegramStorage {
         await despejar(false);
       },
       async concluir(caption) {
-        if (grande === null) grande = false;
-        await despejar(true);
-        if (!conhecido && pendTam > 0) { // último pedaço: agora o total é conhecido
+        try {
+          if (cancelado) throw new Error('Upload cancelled');
+          if (grande === null) grande = false;
+          await despejar(true);
+          if (!conhecido && pendTam > 0) { // último pedaço: agora o total é conhecido
+            await Promise.all([...voando]).catch(() => {});
+            if (erro) throw erro;
+            if (cancelado) throw new Error('Upload cancelled');
+            const total = idx + 1;
+            await mandar(idx++, juntar(pendTam), grande ? total : -1);
+          }
           await Promise.all([...voando]).catch(() => {});
           if (erro) throw erro;
-          const total = idx + 1;
-          await mandar(idx++, juntar(pendTam), grande ? total : -1);
-        }
-        await Promise.all([...voando]).catch(() => {});
-        if (erro) throw erro;
-        if (conhecido && recebido !== tamanho) throw new Error(`Incomplete upload (${recebido} of ${tamanho} bytes)`);
-        const partes = Math.max(idx, 1);
-        if (!recebido) throw new Error('Empty files are not sent to Telegram');
-        const arq = grande ? new Api.InputFileBig({ id: fileId, parts: partes, name: nome }) : new Api.InputFile({ id: fileId, parts: partes, name: nome, md5Checksum: '' });
-        const ref2 = ref || null;
-        const msg = await tg.client.sendFile(ref2 ? tg._peerDe(ref2) : tg.peer, {
-          file: arq, caption: (caption || '').slice(0, 1000), forceDocument: true,
-          attributes: [new Api.DocumentAttributeFilename({ fileName: nome })],
-        });
-        tg._msgCache.set((ref2 ? `${ref2.type}${ref2.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
-        return cif ? { msgId: msg.id, size: recebido, cx: cif.iv } : { msgId: msg.id, size: recebido };
+          if (cancelado) throw new Error('Upload cancelled');
+          if (conhecido && recebido !== tamanho) throw new Error(`Incomplete upload (${recebido} of ${tamanho} bytes)`);
+          const partes = Math.max(idx, 1);
+          if (!recebido) throw new Error('Empty files are not sent to Telegram');
+          const arq = grande ? new Api.InputFileBig({ id: fileId, parts: partes, name: nome }) : new Api.InputFile({ id: fileId, parts: partes, name: nome, md5Checksum: '' });
+          const ref2 = ref || null;
+          const msg = await tg.client.sendFile(ref2 ? tg._peerDe(ref2) : tg.peer, {
+            file: arq, caption: (caption || '').slice(0, 1000), forceDocument: true,
+            attributes: [new Api.DocumentAttributeFilename({ fileName: nome })],
+          });
+          tg._rememberMessage((ref2 ? `${ref2.type}${ref2.id || ''}` : 'tdc') + ':' + msg.id, msg);
+          return cif ? { msgId: msg.id, size: recebido, cx: cif.iv } : { msgId: msg.id, size: recebido };
+        } finally { encerrar(); }
       },
-      cancelar() { cancelado = true; },
+      cancelar() { cancelado = true; pend = []; pendTam = 0; encerrar(); },
       get recebido() { return recebido; },
     };
   }
@@ -406,6 +437,12 @@ class TelegramStorage {
   }
 
   /** Aceita o número da mensagem (canal do TeleDisco) ou a parte do índice {msgId, chat, thumb}. */
+  _rememberMessage(key, msg) {
+    this._msgCache.delete(key);
+    this._msgCache.set(key, { msg, at: Date.now() });
+    while (this._msgCache.size > 2048) this._msgCache.delete(this._msgCache.keys().next().value);
+  }
+
   async _message(part, fresh) {
     const ref = typeof part === 'object' ? part.chat : null;
     const msgId = typeof part === 'object' ? part.msgId : part;
@@ -416,7 +453,7 @@ class TelegramStorage {
     if (!msg || !msg.media || !(msg.media.document || msg.media.photo)) {
       throw Object.assign(new Error(`Message ${msgId} not found (was it deleted on Telegram?)`), { code: 'ENOENT' });
     }
-    this._msgCache.set(ck, { msg, at: Date.now() });
+    this._rememberMessage(ck, msg);
     return msg;
   }
 
@@ -484,17 +521,37 @@ class TelegramStorage {
     for (let o = Math.floor(r.inicio / CHUNK) * CHUNK; o < r.inicio + r.tam && offs.length < 6; o += CHUNK) {
       if (o > 0 && (!size || o < size)) offs.push(o);
     }
-    if (offs.length) this._regioes.set(this._chavePrev(part), new Set(offs));
+    if (offs.length) {
+      this._regioes.set(this._chavePrev(part), new Set(offs));
+      while (this._regioes.size > 1024) this._regioes.delete(this._regioes.keys().next().value);
+    }
     return offs;
   }
 
   async _trecho(part, offset, state) {
+    const key = this._chavePrev(part) + '@' + offset;
+    const existing = this._chunkInflight.get(key);
+    if (existing) return existing;
+    const pending = this._fetchTrecho(part, offset, state);
+    this._chunkInflight.set(key, pending);
+    try { return await pending; }
+    finally { this._chunkInflight.delete(key); }
+  }
+
+  async _fetchTrecho(part, offset, state) {
     const anotar = (b) => { try { this._anotarRegiao(part, this._abrir(part, 0, b)); } catch {} };
     if (this.previas) { const b = await this.previas.ler(this._chavePrev(part), offset); if (b) { if (offset === 0) anotar(b); return b; } }
-    const buf = await this._getChunk(part, offset, state);
-    if (offset === 0 && this.previas) anotar(buf);
-    if (this._cacheavel(part, offset)) this.previas.gravar(this._chavePrev(part), offset, buf).catch(() => {});
-    return buf;
+    if (this._chunkActive >= PARALLEL) await new Promise((resolve) => this._chunkWaiters.push(resolve));
+    else this._chunkActive++;
+    try {
+      const buf = await this._getChunk(part, offset, state);
+      if (offset === 0 && this.previas) anotar(buf);
+      if (this._cacheavel(part, offset)) await this.previas.gravar(this._chavePrev(part), offset, buf).catch(() => {});
+      return buf;
+    } finally {
+      const next = this._chunkWaiters.shift();
+      if (next) next(); else this._chunkActive--;
+    }
   }
 
   /**
@@ -502,25 +559,30 @@ class TelegramStorage {
    * dos arquivos que o Windows lê para miniaturas/propriedades (fotos, vídeos, músicas, PDF, Office, .exe).
    */
   preaquecer(arquivos) {
-    if (!this.previas) return;
+    if (!this.previas || this._previewClosed || this._activeUploads > 0) return;
     const RE = /\.(jpe?g|png|gif|webp|bmp|heic|tiff?|mp4|mkv|mov|avi|wmv|webm|m4v|3gp|mp3|m4a|flac|wav|ogg|opus|pdf|docx?|xlsx?|pptx?|exe|dll|epub|psd|zip|apk)$/i;
     const FIM = /\.(mp4|mov|m4v|3gp|mkv|webm|avi|pdf|docx|xlsx|pptx|epub|zip|apk)$/i; // índice/sumário no fim do arquivo
     const novos = [];
-    for (const f of arquivos.slice(0, 300)) {
+    for (const f of arquivos.slice(0, 16)) {
       if (!RE.test(f.path) || !f.parts || !f.parts.length) continue;
       const pts = [{ part: f.parts[0], o: 0 }];
       const ult = f.parts[f.parts.length - 1];
       if (FIM.test(f.path) && ult.size > CHUNK) pts.push({ part: ult, o: Math.floor((ult.size - 1) / CHUNK) * CHUNK });
       for (const x of pts) {
         const k = this._chavePrev(x.part) + '@' + x.o;
-        if (this._naFila.has(k)) continue;
+        if (this._naFila.has(k) || this.previas.tem(this._chavePrev(x.part), x.o)) continue;
         this._naFila.add(k);
         novos.push({ ...x, k });
       }
     }
     if (!novos.length) return;
-    this._filaPrev = novos.concat(this._filaPrev).slice(0, 600); // pasta aberta agora tem prioridade
-    this._aquecerMensagens(novos.map((x) => x.part)).catch(() => {}).finally(() => this._rodarFila());
+    this._filaPrev = novos.concat(this._filaPrev);
+    this._limitarFila();
+    this._rodarFila();
+  }
+
+  _limitarFila() {
+    for (const dropped of this._filaPrev.splice(32)) this._naFila.delete(dropped.k);
   }
 
   async _aquecerMensagens(partes) {
@@ -546,7 +608,7 @@ class TelegramStorage {
   }
 
   _rodarFila() {
-    while (this._trabalhando < 3 && this._filaPrev.length) {
+    while (!this._previewClosed && !(this._activeUploads > 0) && this.previas && this._trabalhando < 1 && this._filaPrev.length) {
       const x = this._filaPrev.shift();
       this._trabalhando++;
       (async () => {
@@ -554,9 +616,10 @@ class TelegramStorage {
         if (x.o === 0) { // .exe: já busca também o pedaço onde ficam os ícones
           let claro = null; try { claro = this._abrir(x.part, 0, buf); } catch {}
           const extra = this._anotarRegiao(x.part, claro).map((o) => ({ part: x.part, o, k: this._chavePrev(x.part) + '@' + o }))
-            .filter((y) => !this._naFila.has(y.k));
+            .filter((y) => !this._previewClosed && !this._naFila.has(y.k) && this.previas && !this.previas.tem(this._chavePrev(y.part), y.o));
           extra.forEach((y) => this._naFila.add(y.k));
           this._filaPrev = extra.concat(this._filaPrev);
+          this._limitarFila();
         }
       })().catch(() => {}).finally(() => { this._trabalhando--; this._naFila.delete(x.k); this._rodarFila(); });
     }
@@ -567,15 +630,21 @@ class TelegramStorage {
     if (end < start) return;
     if (part && part.cx && !this.chave) this._abrir(part, 0, Buffer.alloc(0)); // erro claro: falta a senha
     const first = Math.floor(start / CHUNK) * CHUNK;
-    const offsets = [];
-    for (let o = first; o <= end; o += CHUNK) offsets.push(o);
     const state = {};
     const pending = [];
-    let next = 0;
+    let next = first;
     // O Windows lê só o começo de dezenas de arquivos para montar ícones/miniaturas: 1 pedaço por vez
     // até ficar claro que é uma leitura contínua (cópia/vídeo), aí baixa 4 em paralelo.
     let paralelo = 1, lidos = 0;
-    const launch = () => { while (pending.length < paralelo && next < offsets.length) { const o = offsets[next++]; pending.push({ o, p: this._trecho(part, o, state) }); } };
+    const launch = () => {
+      while (pending.length < paralelo && next <= end) {
+        const o = next; next += CHUNK;
+        const p = this._trecho(part, o, state);
+        // A speculative download may reject after the HTTP client closes the stream.
+        p.catch(() => {});
+        pending.push({ o, p });
+      }
+    };
     launch();
     while (pending.length) {
       const { o, p } = pending.shift();
@@ -652,7 +721,12 @@ class TelegramStorage {
     return { msgId: best.id, data };
   }
 
-  async disconnect() { try { await this.client.disconnect(); } catch {} }
+  async disconnect() {
+    this._previewClosed = true;
+    this._filaPrev = [];
+    this._naFila.clear();
+    try { await this.client.disconnect(); } catch {}
+  }
 }
 
 function maiorFoto(ph) {

@@ -5,6 +5,26 @@
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const isWindows = process.platform === 'win32';
+const mountPath = (letter) => isWindows ? `${letter}:\\` : path.join(os.homedir(), 'Tele2Drive');
+
+function cacheRemoteName(userId, channelId) {
+  if (!/^\d+$/.test(String(userId)) || !/^\d+$/.test(String(channelId))) {
+    throw new Error('A verified Telegram user and storage channel are required to mount the drive.');
+  }
+  const id = crypto.createHash('sha256').update(JSON.stringify([String(userId), String(channelId)])).digest('hex');
+  return `tele2drive_${id}`;
+}
+
+function normalizeVolumeLabel(value) {
+  const label = String(value ?? '').trim() || 'Tele2Drive';
+  if (label.length > 32 || /[\x00-\x1f\x7f\\/:*?"<>|]/.test(label)) {
+    throw new Error('Drive label must be at most 32 characters and cannot contain filesystem separators or reserved characters.');
+  }
+  return label;
+}
 
 function winfspInstalled() {
   const candidates = [
@@ -24,6 +44,7 @@ const driveExists = (L) => new Promise((resolve) => {
 });
 
 async function freeLetters(skip) {
+  if (!isWindows) return skip ? [] : ['T'];
   const letters = [];
   for (let c = 68; c <= 90; c++) letters.push(String.fromCharCode(c));
   const used = await Promise.all(letters.map((L) => (L === skip ? true : driveExists(L))));
@@ -43,22 +64,30 @@ async function limparCacheAntigo(cacheDir, manter) {
   const meta = path.join(cacheDir, 'vfsMeta'), dados = path.join(cacheDir, 'vfs');
   let pastas = [];
   try { pastas = await fsp.readdir(dados); } catch { return r; }
-  const tamanho = async (d) => { let t = 0; try { for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) if (e.isFile()) { try { t += (await fsp.stat(path.join(e.parentPath || e.path, e.name))).size; } catch {} } } catch {} return t; };
-  const temPendente = async (d) => {
+  const inspect = async (dataRoot, metaRoot) => {
+    let bytes = 0;
     try {
-      for (const e of await fsp.readdir(d, { withFileTypes: true, recursive: true })) {
-        if (!e.isFile()) continue;
-        const txt = await fsp.readFile(path.join(e.parentPath || e.path, e.name), 'utf8').catch(() => '');
-        if (/"Dirty":\s*true/.test(txt)) return true;
+      for (const e of await fsp.readdir(dataRoot, { withFileTypes: true, recursive: true })) {
+        if (e.isDirectory()) continue;
+        if (!e.isFile()) return null;
+        const file = path.join(e.parentPath || e.path, e.name);
+        const metadata = path.join(metaRoot, path.relative(dataRoot, file));
+        const state = JSON.parse(await fsp.readFile(metadata, 'utf8'));
+        // Missing, invalid or dirty metadata is not proof of a successful upload.
+        // Preserve the cached file so it remains recoverable.
+        if (state.Dirty !== false) return null;
+        bytes += (await fsp.stat(file)).size;
       }
-    } catch {}
-    return false;
+      return bytes;
+    } catch { return null; }
   };
   for (const p of pastas) {
     if (manter && p === manter) continue;
-    if (await temPendente(path.join(meta, p))) { r.mantidas++; continue; }
-    r.bytes += await tamanho(path.join(dados, p));
-    await fsp.rm(path.join(dados, p), { recursive: true, force: true }).catch(() => {});
+    const bytes = await inspect(path.join(dados, p), path.join(meta, p));
+    if (bytes === null) { r.mantidas++; continue; }
+    try { await fsp.rm(path.join(dados, p), { recursive: true, force: true }); }
+    catch { r.mantidas++; continue; }
+    r.bytes += bytes;
     await fsp.rm(path.join(meta, p), { recursive: true, force: true }).catch(() => {});
     r.apagados++;
   }
@@ -73,35 +102,58 @@ class Mounter {
     this.proc = null;
     this.mode = null;
     this.letter = null;
+    this.cacheRemoteName = null;
   }
-
-  _emptyConf() { const p = path.join(this.cacheDir, 'rclone-vazio.conf'); if (!fs.existsSync(p)) fs.writeFileSync(p, ''); return p; }
 
   hasRclone() { return fs.existsSync(this.rclonePath); }
 
-  async mount({ letter, port, token, label, cacheSizeGB, comCache }) {
+  async mount({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId }) {
     letter = String(letter || 'T').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'T';
+    if (!isWindows) {
+      if (!this.hasRclone()) throw new Error('The bundled rclone binary is missing.');
+      const target = mountPath(letter);
+      await fs.promises.mkdir(target, { recursive: true });
+      const stat = await fs.promises.lstat(target);
+      if (!stat.isDirectory() || (await fs.promises.readdir(target)).length) {
+        throw new Error(`Mount folder must be an empty directory: ${target}`);
+      }
+      const parent = await fs.promises.stat(path.dirname(target));
+      if (stat.dev !== parent.dev) throw new Error(`Mount folder is already mounted: ${target}`);
+      return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, device: stat.dev });
+    }
     if (await driveExists(letter)) throw new Error(`Drive ${letter}: is already in use. Pick another one.`);
-    if (this.hasRclone() && winfspInstalled()) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache });
+    if (this.hasRclone() && winfspInstalled()) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId });
     if (!winfspInstalled()) this.log('WinFsp not found — using the native Windows mode (50 MB limit per file).');
     return this._mountNetUse({ letter, port });
   }
 
-  async _mountRclone({ letter, port, token, label, cacheSizeGB, comCache }) {
+  async _mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, device }) {
+    const target = mountPath(letter);
+    label = normalizeVolumeLabel(label);
+    this.cacheRemoteName = cacheRemoteName(userId, channelId);
     fs.mkdirSync(this.cacheDir, { recursive: true });
     // rclone buffers uploads in a temp folder. Without --temp-dir it uses the Windows temp
     // folder on C:, which can hold gigabytes during large copies. Keep it next to the cache.
     const tmpRclone = path.join(this.cacheDir, 'tmp');
     fs.mkdirSync(tmpRclone, { recursive: true });
+    // Rclone hashes command-line/environment backend overrides into its VFS cache
+    // name. A private named config keeps the cache stable across random HTTP ports
+    // and tokens, while a different Telegram user or channel gets a different cache.
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tele2drive-rclone-'));
+    const configPath = path.join(configDir, 'rclone.conf');
+    const cleanupConfig = () => fs.promises.rm(configDir, { recursive: true, force: true }).catch(() => {});
+    try {
+      fs.writeFileSync(configPath, `[${this.cacheRemoteName}]\ntype = webdav\nurl = http://127.0.0.1:${port}/\nbearer_token = ${token}\nvendor = other\n`, { mode: 0o600 });
+    } catch (err) { await cleanupConfig(); throw err; }
     const args = [
-      'mount', ':webdav:', `${letter}:`,
-      `--webdav-url=http://127.0.0.1:${port}/`,
-      `--webdav-bearer-token=${token}`,
-      '--webdav-vendor=other',
+      'mount', `${this.cacheRemoteName}:`, isWindows ? `${letter}:` : target,
       `--temp-dir=${tmpRclone}`,
-      // Padrão: envio direto (cache desligado). A cópia do Windows vai direto para o Telegram, sem gravar
-      // nada no disco local. "Com cache" (opção) guarda cópias no disco e permite editar arquivos na unidade.
-      ...(comCache ? ['--vfs-cache-mode=full', `--vfs-cache-max-size=${cacheSizeGB || 10}G`, '--vfs-cache-max-age=168h', '--vfs-write-back=3s'] : ['--vfs-cache-mode=off']),
+      // Even immediate uploads need write caching: Explorer may seek or resize
+      // files during a copy. With cache mode off rclone rejects those writes.
+      `--vfs-cache-mode=${comCache ? 'full' : 'writes'}`,
+      `--vfs-cache-max-size=${cacheSizeGB || 10}G`,
+      '--vfs-cache-max-age=168h',
+      `--vfs-write-back=${comCache ? '3s' : '0s'}`,
       '--vfs-read-chunk-size=16M',
       '--vfs-read-chunk-size-limit=256M',
       '--buffer-size=1M', // ícones/miniaturas leem pouco: não puxar 16 MB adiantados de cada arquivo
@@ -112,31 +164,35 @@ class Mounter {
       '--low-level-retries=20',
       '--transfers=2',
       `--cache-dir=${this.cacheDir}`,
-      `--volname=${label || 'Tele2Drive'}`,
-      '-o', 'FileSystemName=Tele2Drive',
+      ...(isWindows || process.platform === 'darwin' ? [`--volname=${label}`] : []),
+      ...(isWindows ? ['-o', 'FileSystemName=Tele2Drive'] : []),
       '--log-level=NOTICE',
       '--no-checksum',
-      `--config=${this._emptyConf()}`,
+      `--config=${configPath}`,
     ];
-    this.log('Mounting with rclone at', `${letter}:`, comCache ? '(with disk cache)' : '(direct upload, no disk cache)');
-    const proc = spawn(this.rclonePath, args, {
+    this.log('Mounting with rclone at', target, comCache ? '(full disk cache)' : '(write cache, immediate upload)');
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^RCLONE_/i.test(key)));
+    let proc;
+    try { proc = spawn(this.rclonePath, args, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       // Belt and braces: some rclone code paths use os.TempDir() instead of --temp-dir.
-      env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone },
-    });
+      env: { ...env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone },
+    }); } catch (err) { await cleanupConfig(); throw err; }
+    proc.once('close', cleanupConfig);
     this.proc = proc;
     let lastErr = '';
-    // avisos normais do modo direto (o Windows tenta reservar o tamanho do arquivo antes de copiar)
-    const RUIDO = /can't change size without --vfs-cache-mode|is recommended for this remote|symlinks not supported|have no hashes in common/i;
+    const RUIDO = /is recommended for this remote|symlinks not supported|have no hashes in common/i;
     const onData = (d) => { for (const s of d.toString().split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) { if (RUIDO.test(s)) continue; lastErr = s; this.log('[rclone]', s); } };
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
     let exited = false;
+    proc.on('error', (err) => { exited = true; lastErr = err.message; });
     proc.on('exit', (code) => { exited = true; this.log('rclone exited with code', code); if (this.proc === proc) { this.proc = null; this.mode = null; this.letter = null; if (this.onUnexpectedExit) this.onUnexpectedExit(code); } });
     for (let i = 0; i < 60; i++) {
       if (exited) throw new Error('rclone could not mount: ' + lastErr);
-      if (await driveExists(letter)) { this.mode = 'rclone'; this.letter = letter; return { mode: 'rclone', letter }; }
+      const mounted = isWindows ? await driveExists(letter) : await fs.promises.stat(target).then((s) => s.dev !== device, () => false);
+      if (mounted) { this.mode = 'rclone'; this.letter = letter; return { mode: 'rclone', letter }; }
       await sleep(500);
     }
     this.unmount();
@@ -163,10 +219,11 @@ class Mounter {
       this.proc = null;
       try { p.kill(); } catch {}
       // garante que o processo saiu (o WinFsp desmonta junto)
-      await this._run('taskkill', ['/PID', String(p.pid), '/T', '/F']);
+      if (isWindows) await this._run('taskkill', ['/PID', String(p.pid), '/T', '/F']);
+      else if (p.exitCode === null && p.signalCode === null) await Promise.race([new Promise((resolve) => p.once('exit', resolve)), sleep(5000)]);
     }
     this.mode = null; this.letter = null;
   }
 }
 
-module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo };
+module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, mountPath, cacheRemoteName, normalizeVolumeLabel };

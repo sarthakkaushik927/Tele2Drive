@@ -12,6 +12,9 @@ TeleDisco-dados/
 # binários de apoio (baixar: veja "Compilar a partir do código" no README)
 vendor/rclone.exe
 vendor/winfsp.msi
+vendor/rclone
+vendor/rclone-x64
+vendor/rclone-arm64
 
 # material do artigo do site (imagens grandes e prints de trabalho)
 artigo/
@@ -21,3 +24,6 @@ artigo/
 
 # chave do app (nao versionar)
 .apikey.txt
+
+renderer/bundle.js
+renderer/tailwind.generated.css

@@ -1,0 +1,12 @@
+# Project rules
+
+- Work within this repository. Other open-source checkouts are independent projects.
+- Retain the original `LICENSE`, `LICENCA.txt`, and source attribution.
+- Use Node 24, Corepack and the pinned pnpm version. Keep `pnpm-lock.yaml` synchronized and use `corepack pnpm install --frozen-lockfile` in CI.
+- Use React/TSX for renderer components, Tailwind utilities for new styling, and Oxlint for linting. Preserve the existing preload IPC contract.
+- Keep dependencies, generated renderer bundles, vendor binaries, build outputs, local configuration and Telegram credentials out of Git.
+- Preserve file contents and previously committed metadata when uploads fail. Never discard dirty cache entries during routine cleanup.
+- Bound background tasks and asynchronous queues. Prioritize user transfers over thumbnail and preview work.
+- Run `corepack pnpm test:ci` before publishing changes. Run the platform integration and Electron UI tests when their required runtime is available.
+- Report tests accurately. Simulated upload success is distinct from a live Telegram transfer or OS mount test.
+- Use the standalone `sarthakkaushik927/Tele2Drive` repository. Publish public packages through the release workflow on `main`.

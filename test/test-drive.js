@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const assert = require('assert');
 const { IndexStore } = require('../src/index-store');
 const { DriveServer } = require('../src/webdav');
-const { Mounter, freeLetters } = require('../src/mount');
+const { Mounter, freeLetters, cacheRemoteName } = require('../src/mount');
 
 class FakeStorage {
   constructor(dir) { this.dir = dir; this.n = 1; this.uploads = 0; this.deleted = []; fs.mkdirSync(dir, { recursive: true }); }
@@ -53,10 +53,20 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
   assert.strictEqual(storage.uploads, 1, 'mover não pode reenviar');
   console.log('OK: HTTP (PROPFIND, MKCOL, PUT, Range, MOVE, token)');
 
+  // Hosted CI runners do not have permission to install or mount FUSE/WinFsp.
+  // Exercise the real HTTP server and storage behavior without mounting a drive.
+  if (process.argv.includes('--http-only')) {
+    await server.close();
+    clearTimeout(index._saveTimer);
+    await fsp.rm(base, { recursive: true, force: true });
+    console.log('OK: HTTP-only drive integration');
+    return;
+  }
+
   // 2) montagem real
   const letter = (await freeLetters()).reverse()[0];
   const mounter = new Mounter({ rclonePath: path.join(__dirname, '..', 'vendor', 'rclone.exe'), cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a) });
-  const m = await mounter.mount({ letter, port, token, label: 'TeleDiscoTeste', cacheSizeGB: 1 });
+  const m = await mounter.mount({ letter, port, token, label: 'TeleDiscoTeste', cacheSizeGB: 1, userId: '1', channelId: '2' });
   console.log('montado', m);
   try {
     const root = `${letter}:\\`;
@@ -68,7 +78,15 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
 
     await fsp.mkdir(path.join(root, 'Nova Pasta', 'Sub'), { recursive: true });
     const big = crypto.randomBytes(12 * 1024 * 1024);
-    await fsp.writeFile(path.join(root, 'Nova Pasta', 'Sub', 'grande.dat'), big);
+    // Explorer can allocate and write out of order. The write cache must accept
+    // seeks/resizes, then upload the finished file intact.
+    const handle = await fsp.open(path.join(root, 'Nova Pasta', 'Sub', 'grande.dat'), 'w');
+    try {
+      const middle = big.length / 2;
+      await handle.truncate(big.length);
+      await handle.write(big.subarray(middle), 0, middle, middle);
+      await handle.write(big.subarray(0, middle), 0, middle, 0);
+    } finally { await handle.close(); }
     await fsp.writeFile(path.join(root, 'nota.txt'), 'olá TeleDisco');
     await fsp.rename(path.join(root, 'nota.txt'), path.join(root, 'Nova Pasta', 'nota-movida.txt'));
     // espera o write-back do rclone enviar
@@ -80,6 +98,8 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
     }
     const n = index.get('/Nova Pasta/Sub/grande.dat');
     assert.ok(n && n.size === big.length, 'arquivo grande não chegou ao índice');
+    const cacheRemotes = await fsp.readdir(path.join(base, 'cache', 'vfs'));
+    assert.ok(cacheRemotes.includes(cacheRemoteName('1', '2')), 'VFS cache uses the stable named remote');
     const chunks = [];
     for (const p of n.parts) for await (const b of storage.readRange(p, 0, p.size - 1)) chunks.push(b);
     assert.strictEqual(sha(Buffer.concat(chunks)), sha(big), 'conteúdo enviado difere');
@@ -90,10 +110,8 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
     for (let i = 0; i < 40 && index.get('/Nova Pasta'); i++) await sleep(500);
     assert.ok(!index.get('/Nova Pasta'), 'apagar pasta falhou');
     console.log('OK: apagar pasta; mensagens apagadas:', storage.deleted.length);
-    assert.ok(!fs.existsSync(path.join(base, 'temp')), 'envio direto não pode criar pasta temporária');
-    const cacheBytes = fs.existsSync(path.join(base, 'cache')) ? fs.readdirSync(path.join(base, 'cache'), { recursive: true }).map((f) => { try { const st = fs.statSync(path.join(base, 'cache', f)); return st.isFile() ? st.size : 0; } catch { return 0; } }).reduce((a, b) => a + b, 0) : 0;
-    assert.strictEqual(cacheBytes, 0, 'modo direto não pode guardar cache no disco');
-    console.log('OK: nada gravado no disco local (sem temp e sem cache)');
+    assert.ok(!fs.existsSync(path.join(base, 'temp')), 'WebDAV should stream without its own temporary file');
+    console.log('OK: seek-compatible write cache; WebDAV streams directly to storage');
   } finally {
     await mounter.unmount();
     await server.close();

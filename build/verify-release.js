@@ -1,0 +1,20 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const asar = require('@electron/asar');
+
+const dist = path.join(__dirname, '..', 'dist-public');
+const archives = fs.readdirSync(dist, { recursive: true, withFileTypes: true })
+  .filter((file) => file.isFile() && file.name === 'app.asar')
+  .map((file) => path.join(file.parentPath || file.path, file.name));
+assert.ok(archives.length, 'No packaged app.asar found');
+
+for (const archive of archives) {
+  const files = asar.listPackage(archive);
+  assert.ok(!files.some((file) => /chave-api\.dat$/.test(file)), `App key included in ${archive}`);
+  const pkg = JSON.parse(asar.extractFile(archive, 'package.json').toString());
+  assert.equal(pkg.variant, 'public');
+  assert.ok(files.some((file) => /renderer[/\\]bundle\.js$/.test(file)), 'Renderer bundle missing');
+  console.log(`Verified public package: ${archive}`);
+}

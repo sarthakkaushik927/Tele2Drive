@@ -5,9 +5,11 @@ const path = require('path');
 const { app, BrowserWindow } = require('electron');
 
 app.disableHardwareAcceleration();
+const timeout = setTimeout(() => { console.error('UI probe timed out'); app.exit(1); }, 30000);
+timeout.unref();
 
 const PROBE = `(async () => {
-  const { render } = await import('./app.js');
+  const { render } = await import('./bundle.js');
   const el = (id) => document.getElementById(id);
   const vis = (id) => !el(id).classList.contains('oculto');
   const nav = document.querySelector('nav');
@@ -94,8 +96,8 @@ app.whenReady().then(async () => {
     height: 800,
     webPreferences: { preload: path.join(__dirname, 'stub-preload.js'), contextIsolation: true, nodeIntegration: false },
   });
-  await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) console.log('[page]', msg); });
+  await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   let out;
   try {
     out = await win.webContents.executeJavaScript(PROBE, true);
@@ -126,4 +128,4 @@ app.whenReady().then(async () => {
   if (!falhas) console.log('ALL OK: login flow states behave as specified');
   else console.log(`${falhas} check(s) failed`);
   app.exit(falhas ? 1 : 0);
-});
+}).catch((e) => { console.error('Could not load UI probe:', e.message); app.exit(1); });
