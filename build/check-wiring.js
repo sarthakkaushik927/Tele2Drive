@@ -1,23 +1,41 @@
-// Static wiring check: every element id the renderer touches must exist in index.html,
-// and the engine must expose the app-key helpers used by the IPC handlers.
+// Static wiring check: every element id the UI probes (and the renderer) look up must exist in
+// the React markup, the typed preload declaration must cover every preload channel, and the
+// engine must expose the app-key helpers used by the IPC handlers.
 const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const html = fs.readFileSync(path.join(root, 'renderer', 'App.tsx'), 'utf8');
-const js = fs.readFileSync(path.join(root, 'renderer', 'controller.js'), 'utf8');
-const engine = fs.readFileSync(path.join(root, 'src', 'engine.js'), 'utf8');
-const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
-const preload = fs.readFileSync(path.join(root, 'preload.js'), 'utf8');
-const stub = fs.readFileSync(path.join(root, 'build', 'stub-preload.js'), 'utf8');
+const rd = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
+const rendererDir = path.join(root, 'renderer');
+const fontes = [
+  ...fs.readdirSync(rendererDir).filter((f) => /\.tsx?$/.test(f)).map((f) => path.join('renderer', f)),
+  ...fs.readdirSync(path.join(rendererDir, 'components')).filter((f) => f.endsWith('.tsx')).map((f) => path.join('renderer', 'components', f)),
+];
+const codigo = fontes.map((f) => rd(f)).join('\n');
+const html = [rd('renderer', 'index.html'), ...fontes.filter((f) => f.endsWith('.tsx')).map((f) => rd(f))].join('\n');
+const js = codigo;
+const engine = rd('src', 'engine.js');
+const main = rd('main.js');
+const preload = rd('preload.js');
+const stub = rd('build', 'stub-preload.js');
+const apiTs = rd('renderer', 'api.ts');
+const entry = rd('renderer', 'entry.tsx');
+const probes = fs.readdirSync(path.join(root, 'build')).filter((f) => /^verify-.*\.js$/.test(f)).map((f) => rd('build', f)).join('\n');
 
 const htmlIds = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
-const used = new Set([...js.matchAll(/\$\('([^']+)'\)/g)].map((m) => m[1]));
+const used = new Set([
+  ...[...codigo.matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]),
+  ...[...probes.matchAll(/\b(?:el|vis|digitar|marcar)\('([^']+)'/g)].map((m) => m[1]),
+]);
 const missing = [...used].filter((id) => !htmlIds.has(id));
+const canaisPreload = [...preload.matchAll(/^\s+(\w+):/gm)].map((m) => m[1]);
+const semTipo = canaisPreload.filter((c) => !new RegExp(`\\b${c}:`).test(apiTs));
 
-console.log('ids in html        :', htmlIds.size);
-console.log('ids used by app.js :', used.size);
-console.log('missing in html    :', missing.length ? missing.join(', ') : '(none)');
+console.log('renderer sources   :', fontes.length);
+console.log('ids in markup      :', htmlIds.size);
+console.log('ids looked up      :', used.size);
+console.log('missing in markup  :', missing.length ? missing.join(', ') : '(none)');
+console.log('preload channels   :', canaisPreload.length, semTipo.length ? `(untyped: ${semTipo.join(', ')})` : '(all typed in renderer/api.ts)');
 
 const checks = {
   'engine.apiKeySource': /apiKeySource\(\)\s*\{/.test(engine),
@@ -35,6 +53,11 @@ const checks = {
   // the update banner may only ever open this project's own release page
   'update link restricted': /url\.startsWith\(`https:\/\/github\.com\/\$\{atualizacao\.REPO\}\/releases\//.test(main),
   'no youtube link': !/youtube|YT_URL|abrirLink/i.test(main + js + html),
+  'imperative controller removed': !fs.existsSync(path.join(rendererDir, 'controller.js')),
+  'entry exports probe helpers': /export \{ render, salvarChave, checarAtualizacao \}/.test(entry),
+  'renderer reaches main only via window.api': !/require\(|ipcRenderer|nodeIntegration/.test(codigo),
+  'preload channels typed': semTipo.length === 0 && canaisPreload.length > 30,
+  'state pushes coalesced and paused when hidden': /requestAnimationFrame/.test(codigo) && /document\.hidden/.test(codigo) && /visibilitychange/.test(codigo),
   'footer credit': /Modified by <b>dimzfrantic<\/b> · Based on Xerife TeleDisco/.test(html),
 };
 let bad = 0;

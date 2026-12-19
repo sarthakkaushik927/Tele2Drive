@@ -23,7 +23,12 @@ api.__limparChamadas = () => { chamadas.length = 0; };
 api.estado = async () => { chamadas.push({ canal: 'estado', args: [] }); return { ok: true, data: estadoAtual }; };
 api.__setEstado = (s) => { estadoAtual = s; };
 api.__setResposta = (canal, r) => { respostas[canal] = r; };
-api.aoMudarEstado = () => {};
-api.aoErro = () => {};
+// The page subscribes to pushed state and errors; the probes push through these.
+let ouvinteEstado = null;
+let ouvinteErro = null;
+api.aoMudarEstado = (fn) => { ouvinteEstado = fn; };
+api.aoErro = (fn) => { ouvinteErro = fn; };
+api.__emitirEstado = (s) => { if (ouvinteEstado) ouvinteEstado(s); };
+api.__emitirErro = (m) => { if (ouvinteErro) ouvinteErro(m); };
 
 contextBridge.exposeInMainWorld('api', api);

@@ -11,13 +11,14 @@
     "start": "corepack pnpm build:renderer && electron .",
     "lint": "oxlint src main.js preload.js renderer build test",
     "test:offline": "node test/test-envio-cifra.js && node test/test-sync.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-icones.js --offline && node test/test-parent-folder.js && node test/test-atualizacao.js && node test/test-large-upload.js && node test/test-upload-pipeline.js && node test/test-encerrar.js && node test/test-main-thread.js && node test/test-fuse.js && node test/test-cache-cifra.js && node test/test-proxy.js",
-    "test:ci": "corepack pnpm lint && corepack pnpm test:offline && node test/test-drive.js --http-only && node build/check-wiring.js",
+    "test:ci": "corepack pnpm lint && corepack pnpm typecheck && corepack pnpm test:offline && node test/test-drive.js --http-only && node build/check-wiring.js",
     "test": "corepack pnpm test:offline && node test/test-icones.js && node test/test-drive.js",
-    "test:ui": "corepack pnpm build:renderer && electron build/verify-login-flow.js && electron build/verify-update-banner.js",
+    "test:ui": "corepack pnpm build:renderer && electron build/verify-login-flow.js && electron build/verify-update-banner.js && electron build/verify-renderer.js",
     "dist": "corepack pnpm dist:personal && corepack pnpm dist:public",
     "clean": "node build/limpar.js",
     "dist:personal": "corepack pnpm build:renderer && node build/limpar-dist.js && electron-builder --win nsis portable --publish never && node build/limpar-dist.js && node build/limpar.js",
-    "dist:public": "corepack pnpm build:renderer && node build/limpar-dist.js && electron-builder --config build/public.config.js --publish never && node build/limpar-dist.js && node build/limpar.js"
+    "dist:public": "corepack pnpm build:renderer && node build/limpar-dist.js && electron-builder --config build/public.config.js --publish never && node build/limpar-dist.js && node build/limpar.js",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "build": {
     "appId": "com.dimzfrantic.tele2drive",

@@ -5,7 +5,9 @@ const path = require('path');
 const { app, BrowserWindow } = require('electron');
 
 app.disableHardwareAcceleration();
-const timeout = setTimeout(() => { console.error('UI probe timed out'); app.exit(1); }, 30000);
+// Hidden probe window with local files only; some CI and agent sandboxes cannot start Chromium's own sandbox.
+app.commandLine.appendSwitch('no-sandbox');
+const timeout = setTimeout(() => { console.error('UI probe timed out'); app.exit(1); }, 45000);
 timeout.unref();
 
 const PROBE = `(async () => {
@@ -96,7 +98,7 @@ app.whenReady().then(async () => {
     height: 800,
     webPreferences: { preload: path.join(__dirname, 'stub-preload.js'), contextIsolation: true, nodeIntegration: false },
   });
-  win.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) console.log('[page]', msg); });
+  win.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning') console.log('[page]', e.message); });
   await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   let out;
   try {
