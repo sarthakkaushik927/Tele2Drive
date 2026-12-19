@@ -14,11 +14,10 @@
 - Proxy backend (#10, #11): SOCKS5 and MTProto (16-byte and `dd` secrets), `tg://` and `t.me` link parsing, applied to the main client and the upload pool. FakeTLS `ee` secrets are rejected because GramJS does not support them.
 - Configurable mounted volume label on Windows and macOS (#2).
 
-## In progress
-
-- Proxy wiring into the engine, main process IPC and preload, plus the Options and pre-login proxy UI.
-- #12 warning text in the Options encryption card.
-- #13: remove the runtime-generated `miniaturas.ps1` PowerShell thumbnail path, which Quick Heal behaviour detection quarantines.
+- Proxy wiring is complete, including Options and pre-login UI, validation, connection testing, encrypted credential storage and rebuilding the Telegram connection without interrupting active uploads.
+- #12 warning text is present in the Options encryption card and explains that pending uploads remain plaintext locally.
+- #13: the runtime-generated PowerShell thumbnail worker has been removed. The actual antivirus detection still needs testing on a newly built installer.
+- Stale rclone PID cleanup now checks the executable name on Windows, macOS and Linux before terminating a process. Unrelated processes are left running if the OS has reused a PID.
 
 ## Verification
 
@@ -27,6 +26,7 @@ On 2026-12-19:
 - CI run 3 succeeded on all three shards and published `v0.11.1-ci.3.1` with the Windows `.exe`, macOS universal `.dmg` and Linux `.AppImage`; run artifacts were deleted. That release predates the reliability commits above.
 - Offline tests passed locally for every changed area: `test-upload-pipeline` (pool, global cap, dead-connection timeout, cancellation, 2051 MiB split into 9 segments, background finalization failure), `test-encerrar` (bounded quit with hung steps, process-tree kill, stale rclone cleanup, throttled state pushes, background intervals, rclone flags), `test-main-thread`, `test-fuse`, `test-cache-cifra`, `test-proxy`, plus the existing suite.
 - Electron UI probes passed: login flow, update banner and the new React renderer probe (coalescing, hidden pause, actions).
+- Resumed work: renderer build, strict typecheck, all 41 preload IPC declarations, full offline regression suite and HTTP integration passed locally with subprocess access. Oxlint reports existing warnings; no errors. The previous hosted test run failed because non-Windows stale PID cleanup did not verify process identity, and the older revision lacked typed proxy channels. Both are addressed in the current local revision; awaiting a fresh hosted run.
 
 All Telegram traffic in these tests is simulated. Not yet verified:
 
@@ -46,8 +46,8 @@ All Telegram traffic in these tests is simulated. Not yet verified:
 The direct parent is [dimzfrantic/Tele2Drive](https://github.com/dimzfrantic/Tele2Drive/issues). No upstream issue is claimed fixed until reproduced and verified live.
 
 - #4, #5, #6, #9: targeted fixes above, awaiting live tests.
-- #10, #11: proxy backend done; UI in progress.
+- #10, #11: proxy backend, IPC and UI implemented; live proxy connections remain unverified.
 - #12: retention shortened; pending uploads remain plaintext by design.
-- #13: cause identified as the PowerShell thumbnail worker; fix in progress. Gather the Quick Heal detection name and a VirusTotal report for the new release.
+- #13: removed the PowerShell thumbnail worker identified as a likely trigger. Gather the Quick Heal detection name and a scan report for a new release before claiming resolution.
 - #2: label option done; check Explorer shows it.
 - #8: experimental Linux build; real-device test pending.

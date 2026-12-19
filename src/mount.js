@@ -145,11 +145,11 @@ async function killStaleRclone(pidFile, { run = runCmd, kill = killTree, log = (
   const pid = Number(rec && rec.pid);
   let killed = false;
   if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && processAlive(pid)) {
-    let isRclone = true;
-    if (isWindows) {
-      const r = await run('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], 10000);
-      isRclone = r.ok && /rclone/i.test(r.out);
-    }
+    const r = isWindows
+      ? await run('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], 10000)
+      : await run('ps', ['-p', String(pid), '-o', 'comm='], 10000);
+    const executable = isWindows ? /^"([^"]+)"/.exec(r.out.trim())?.[1] : path.basename(r.out.trim());
+    const isRclone = r.ok && /^rclone(?:-x64|-arm64)?(?:\.exe)?$/i.test(executable || '');
     if (isRclone) { log('Stopping a leftover rclone process from a previous session (PID ' + pid + ').'); await kill(pid); killed = true; }
   }
   await fs.promises.rm(pidFile, { force: true }).catch(() => {});

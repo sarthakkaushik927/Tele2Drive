@@ -28,7 +28,7 @@ flowchart LR
 | `src/proxy.js` | SOCKS5/MTProto proxy validation and proxy link parsing |
 | `src/mount.js` | rclone, WinFsp or FUSE mount, process-tree cleanup, stale-mount recovery and account-scoped cache recovery |
 | `src/index-store.js` | File and directory metadata and index persistence |
-| `src/previas.js`, `src/miniaturas.js` | Bounded read cache and optional Windows thumbnails |
+| `src/previas.js` | Bounded read cache and preview prefetching |
 | `src/cifra.js` | Optional file encryption and key wrapping |
 
 ## Upload and mount lifecycle
@@ -39,7 +39,7 @@ Upload parts travel over a pool of four dedicated MTProto connections (same auth
 
 When the encryption key is loaded, rclone runs with `--vfs-cache-mode=writes` and a one-minute cache max age, so uploaded plaintext copies are evicted quickly. Files still waiting to upload stay in the cache unencrypted; full-disk encryption is the documented protection.
 
-Dirty cached files are retained across unmounts. Stable, account-scoped mount names isolate pending uploads between Telegram accounts and channels. Preview work is bounded and yields to active uploads. Windows shell thumbnails are optional and disabled by default.
+Dirty cached files are retained across unmounts. Stable, account-scoped mount names isolate pending uploads between Telegram accounts and channels. Preview work is bounded and yields to active uploads. Windows Explorer generates thumbnails through its native file-manager behavior; Tele2Drive no longer launches a PowerShell thumbnail worker.
 
 Windows mounts use a drive letter with WinFsp. macOS and Linux use `~/Tele2Drive` with their native FUSE prerequisites. macOS/Linux integration remains experimental until real-device tests pass.
 

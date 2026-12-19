@@ -73,7 +73,7 @@ function arvore() {
     const pidFile = path.join(tmp, 'stale.pid');
     const p = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
     fs.writeFileSync(pidFile, JSON.stringify({ pid: p.pid }));
-    const comoRclone = async () => ({ ok: true, out: '"rclone.exe","' + p.pid + '"' });
+    const comoRclone = async () => ({ ok: true, out: process.platform === 'win32' ? '"rclone.exe","' + p.pid + '"' : '/opt/Tele2Drive/rclone-arm64\n' });
     const killed = [];
     assert.equal(await killStaleRclone(pidFile, { run: comoRclone, kill: async (pid) => { killed.push(pid); process.kill(pid); } }), true);
     assert.deepEqual(killed, [p.pid]);
@@ -82,9 +82,9 @@ function arvore() {
 
     const outro = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
     fs.writeFileSync(pidFile, JSON.stringify({ pid: outro.pid }));
-    const naoRclone = async () => ({ ok: true, out: '"node.exe","' + outro.pid + '"' });
+    const naoRclone = async () => ({ ok: true, out: process.platform === 'win32' ? '"node.exe","' + outro.pid + '"' : '/usr/local/bin/node\n' });
     const r = await killStaleRclone(pidFile, { run: naoRclone, kill: async () => { throw new Error('must not kill'); } });
-    if (process.platform === 'win32') { assert.equal(r, false); assert.ok(vivo(outro.pid), 'unrelated process (PID reused) left alone'); }
+    assert.equal(r, false); assert.ok(vivo(outro.pid), 'unrelated process (PID reused) left alone');
     outro.kill();
 
     fs.writeFileSync(pidFile, JSON.stringify({ pid: 2147483646 }));
