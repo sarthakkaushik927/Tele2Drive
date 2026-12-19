@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const { Engine } = require('./src/engine');
 const { validarChave } = require('./src/telegram');
 const { spawn } = require('child_process');
-const { winfspInstalled, mountPath, normalizeVolumeLabel } = require('./src/mount');
+const { winfspInstalled, mountPath, normalizeVolumeLabel, killStaleRclone } = require('./src/mount');
 const atualizacao = require('./src/atualizacao');
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
@@ -38,12 +38,36 @@ const SECRET_KEYS = ['apiHash', 'session', 'chaveCifra'];
 const naoLidos = {}; // segredos que não consegui decifrar: preservados como estavam
 // Registro em arquivo (dados\registro.log) — ajuda a entender problemas sem precisar de console.
 const arqRegistro = path.join(dataDir, 'registro.log');
-function registrar(line) {
+// Buffered and async: every engine/rclone log line used to do a sync stat + append on the main
+// process, which also serves the drive. Lines are flushed once a second (and synchronously on exit).
+let regPendente = [];
+let regTimer = null;
+let regGravando = false;
+let regTamanho = -1;
+function registrarFlushSync() {
+  clearTimeout(regTimer); regTimer = null;
+  if (!regPendente.length) return;
+  const txt = regPendente.join(''); regPendente = [];
+  try { fs.appendFileSync(arqRegistro, txt); } catch {}
+}
+async function registrarFlush() {
+  regTimer = null;
+  if (regGravando || !regPendente.length) return;
+  regGravando = true;
+  const txt = regPendente.join(''); regPendente = [];
   try {
-    const st = fs.statSync(arqRegistro);
-    if (st.size > 1024 * 1024) fs.renameSync(arqRegistro, arqRegistro + '.1');
+    if (regTamanho < 0) regTamanho = await fs.promises.stat(arqRegistro).then((st) => st.size, () => 0);
+    if (regTamanho > 1024 * 1024) { await fs.promises.rename(arqRegistro, arqRegistro + '.1').catch(() => {}); regTamanho = 0; }
+    await fs.promises.appendFile(arqRegistro, txt);
+    regTamanho += Buffer.byteLength(txt);
   } catch {}
-  try { fs.appendFileSync(arqRegistro, line + '\r\n'); } catch {}
+  regGravando = false;
+  if (regPendente.length && !regTimer) regTimer = setTimeout(registrarFlush, 1000);
+}
+function registrar(line) {
+  regPendente.push(line + '\r\n');
+  if (regPendente.length > 2000) regPendente.splice(0, regPendente.length - 2000);
+  if (!regTimer) regTimer = setTimeout(registrarFlush, 1000);
 }
 
 function chaveLocal() {
@@ -111,6 +135,17 @@ let quitting = false;
 let config = {};
 
 function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
+const janelaVisivel = () => !!(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+// While the window is hidden in the tray nothing is shown, so state pushes are skipped; the
+// latest state is pushed again when the window comes back.
+function sendEstado(s) { if (janelaVisivel()) send('estado', s); }
+function atualizarPlano() {
+  if (!engine) return;
+  const oculto = !janelaVisivel();
+  engine.setSegundoPlano(oculto);
+  if (!oculto) send('estado', engine.state());
+}
+function mostrarJanela() { if (!win || win.isDestroyed()) return; win.show(); if (win.isMinimized()) win.restore(); win.focus(); }
 
 function createWindow() {
   win = new BrowserWindow({
@@ -137,6 +172,9 @@ function createWindow() {
       quitting = true; app.exit(0);
     }, 2500));
   }
+  for (const ev of ['show', 'hide', 'minimize', 'restore']) win.on(ev, atualizarPlano);
+  // Windows is logging off / shutting down: do not block it with the tray-hide or quit dialog.
+  win.on('session-end', () => { quitting = true; finalizarRapido(); });
   win.on('close', (e) => {
     if (quitting) return;
     e.preventDefault();
@@ -148,12 +186,18 @@ function createWindow() {
   });
 }
 
+// The notification-area icon lives in explorer.exe. Rebuilding its menu/tooltip on every state
+// push (up to 10x a second during transfers) loaded Explorer itself; only touch it on change.
+let trayChave = null;
 function updateTray(state) {
   if (!tray) return;
   const m = state && state.mounted;
+  const chave = JSON.stringify([m ? m.letter : null, state && state.status]);
+  if (chave === trayChave) return;
+  trayChave = chave;
   tray.setToolTip(m ? `Tele2Drive — ${mountPath(m.letter)} mounted` : 'Tele2Drive');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open Tele2Drive', click: () => { win.show(); win.focus(); } },
+    { label: 'Open Tele2Drive', click: () => mostrarJanela() },
     m ? { label: 'Open drive', click: () => shell.openPath(mountPath(m.letter)) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
@@ -165,7 +209,7 @@ function updateTray(state) {
 let instalandoWinfsp = null;
 function instalarWinfsp() {
   if (!isWindows) return Promise.resolve(false);
-  if (winfspInstalled()) return Promise.resolve(true);
+  if (winfspInstalled({ fresh: true })) return Promise.resolve(true);
   if (!fs.existsSync(winfspMsi)) return Promise.resolve(false);
   if (instalandoWinfsp) return instalandoWinfsp;
   engine.log('Installing WinFsp (drive component). Confirm the Windows prompt...');
@@ -174,7 +218,7 @@ function instalarWinfsp() {
     p.on('error', () => resolve(-1));
     p.on('exit', (code) => resolve(code));
   }).then((code) => {
-    const ok = winfspInstalled();
+    const ok = winfspInstalled({ fresh: true });
     engine.log(ok ? 'WinFsp installed: the drive has no size limit.' : `WinFsp was not installed (code ${code}). The drive will run in limited mode.`);
     instalandoWinfsp = null;
     engine._emit();
@@ -194,15 +238,44 @@ async function doMount(letter) {
   catch (e) { engine.log('Error mounting:', e.message); throw e; }
 }
 
+// Upper bound for the whole quit sequence. Past it the app exits anyway (rclone is force-killed
+// first), so a hung network call can never leave an unkillable Tele2Drive behind.
+const PRAZO_SAIDA_MS = 20000;
+let perguntandoSaida = null;
+let saindo = null;
+
+/** Last resort, synchronous: kill rclone and exit now. */
+function finalizarRapido(code = 0) {
+  quitting = true;
+  try { if (engine) engine.mounter.killSync(); } catch {}
+  registrarFlushSync();
+  app.exit(code);
+}
+
 async function quitApp() {
+  if (saindo) return saindo;
+  if (perguntandoSaida) { mostrarJanela(); return perguntandoSaida; }
   const busy = engine && engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo');
   if (busy) {
-    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted and Windows will warn that they did not finish: just copy them again later.' });
-    if (r.response === 0) return;
+    // The window is usually hidden in the tray here. A message box parented to a hidden window
+    // can be invisible yet still block, so show the window first.
+    perguntandoSaida = (async () => {
+      mostrarJanela();
+      const r = await dialog.showMessageBox(win && !win.isDestroyed() ? win : undefined, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted and Windows will warn that they did not finish: just copy them again later.' });
+      return r.response !== 0;
+    })().finally(() => { perguntandoSaida = null; });
+    if (!(await perguntandoSaida)) return;
   }
   quitting = true;
-  try { await engine.shutdown(); } catch {}
-  app.quit();
+  saindo = (async () => {
+    const forcar = setTimeout(() => { registrar('Quit: deadline reached, forcing exit.'); finalizarRapido(0); }, PRAZO_SAIDA_MS + 5000);
+    try { if (engine) await engine.encerrar({ prazoMs: PRAZO_SAIDA_MS }); } catch {}
+    clearTimeout(forcar);
+    try { if (tray) { tray.destroy(); tray = null; } } catch {}
+    registrarFlushSync();
+    app.quit();
+  })();
+  return saindo;
 }
 
 app.whenReady().then(async () => {
@@ -212,14 +285,18 @@ app.whenReady().then(async () => {
     dataDir, rclonePath, config,
     saveConfig: (c) => { config = c; saveConfig(c); },
     log: (line) => { console.log(line); registrar(line); },
-    onState: (s) => { send('estado', s); updateTray(s); },
+    onState: (s) => { sendEstado(s); updateTray(s); },
   });
   // depois de qualquer login (QR, telefone ou reconexão) monta a unidade sozinho
   engine.onLoggedIn = () => { if (config.autoMount !== false) doMount().then(() => engine.refreshLetters()).catch(() => {}); };
   createWindow();
+  engine.setSegundoPlano(!janelaVisivel());
   tray = new Tray(nativeImage.createFromPath(iconPath));
-  tray.on('click', () => { win.show(); win.focus(); });
+  tray.on('click', () => mostrarJanela());
   updateTray(engine.state());
+  // An rclone left over from a crash keeps the old drive letter mounted with a dead backend,
+  // which makes Explorer hang on that drive. Clear it before anything else.
+  await killStaleRclone(path.join(dataDir, 'rclone.pid'), { log: (l) => engine.log(l) }).catch(() => {});
   engine.refreshLetters();
 
   // reconecta sozinho e monta se estava configurado
@@ -229,8 +306,12 @@ app.whenReady().then(async () => {
   engine.refreshLetters();
 });
 
-app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
+app.on('second-instance', () => mostrarJanela());
 app.on('before-quit', (e) => { if (!quitting) { e.preventDefault(); quitApp(); } });
+// Whatever path ends the process (crash in main, app.exit, signal), rclone must not outlive it:
+// on Windows a child is not killed with its parent, and an orphaned mount freezes Explorer.
+process.on('exit', () => { try { if (engine) engine.mounter.killSync(); } catch {} registrarFlushSync(); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => finalizarRapido(0));
 
 // ---------- IPC (só invoke; o renderer não tem Node) ----------
 const wrap = (fn) => async (_e, ...args) => {

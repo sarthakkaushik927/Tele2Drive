@@ -2,7 +2,7 @@
 // Monta o servidor WebDAV local como letra de unidade.
 // Modo principal: rclone + WinFsp (rápido, com cache, sem limite de tamanho).
 // Modo reserva: cliente WebDAV nativo do Windows (net use) — limite de 50 MB por arquivo.
-const { spawn, execFile } = require('child_process');
+const { spawn, execFile, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -26,12 +26,83 @@ function normalizeVolumeLabel(value) {
   return label;
 }
 
-function winfspInstalled() {
+// state() runs on every UI refresh; cache the probe so the main process does not hit the disk
+// synchronously several times a second. A fresh install is picked up within WINFSP_TTL.
+const WINFSP_TTL = 15000;
+let winfspCache = null;
+function winfspInstalled({ fresh = false } = {}) {
+  if (!isWindows) return false;
+  if (!fresh && winfspCache && Date.now() - winfspCache.at < WINFSP_TTL) return winfspCache.ok;
   const candidates = [
     'C:\\Program Files (x86)\\WinFsp\\bin\\winfsp-x64.dll',
     'C:\\Program Files\\WinFsp\\bin\\winfsp-x64.dll',
   ];
-  return candidates.some((p) => fs.existsSync(p));
+  const ok = candidates.some((p) => fs.existsSync(p));
+  winfspCache = { ok, at: Date.now() };
+  return ok;
+}
+
+/** Runs a short helper command and always settles, killing it after `ms`. */
+function runCmd(cmd, args, ms = 10000) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = execFile(cmd, args, { windowsHide: true, timeout: ms, killSignal: 'SIGKILL' }, (err, stdout, stderr) => resolve({ ok: !err, out: String(stdout) + String(stderr), timedOut: !!(err && err.killed) }));
+    } catch (err) { resolve({ ok: false, out: err.message, timedOut: false }); return; }
+    if (child && child.on) child.on('error', () => {});
+  });
+}
+
+const processAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+/**
+ * Kills a process and its whole tree. On Windows child.kill() is TerminateProcess on that one
+ * PID only, so taskkill /T is used; elsewhere SIGTERM, then SIGKILL after `graceMs`.
+ * Always settles within roughly graceMs + 10 s.
+ */
+async function killTree(pid, { graceMs = 5000, run = runCmd } = {}) {
+  if (!pid) return;
+  if (isWindows) {
+    await run('taskkill', ['/PID', String(pid), '/T', '/F'], 10000);
+    return;
+  }
+  try { process.kill(pid, 'SIGTERM'); } catch { return; }
+  const end = Date.now() + graceMs;
+  while (Date.now() < end) { if (!processAlive(pid)) return; await sleep(100); }
+  try { process.kill(pid, 'SIGKILL'); } catch {}
+}
+
+/** Synchronous last-resort kill for process 'exit' handlers (no event loop left). */
+function killTreeSync(pid) {
+  if (!pid) return;
+  try {
+    if (isWindows) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
+    else process.kill(pid, 'SIGKILL');
+  } catch {}
+}
+
+/**
+ * rclone left behind by a crashed or force-closed Tele2Drive keeps the old drive letter mounted
+ * while its WebDAV backend is gone, so every Explorer access to that drive blocks on retries.
+ * The PID of each rclone we start is recorded; on the next mount (or app start) it is killed if
+ * it is still an rclone process.
+ */
+async function killStaleRclone(pidFile, { run = runCmd, kill = killTree, log = () => {} } = {}) {
+  if (!pidFile) return false;
+  let rec;
+  try { rec = JSON.parse(await fs.promises.readFile(pidFile, 'utf8')); } catch { return false; }
+  const pid = Number(rec && rec.pid);
+  let killed = false;
+  if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && processAlive(pid)) {
+    let isRclone = true;
+    if (isWindows) {
+      const r = await run('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], 10000);
+      isRclone = r.ok && /rclone/i.test(r.out);
+    }
+    if (isRclone) { log('Stopping a leftover rclone process from a previous session (PID ' + pid + ').'); await kill(pid); killed = true; }
+  }
+  await fs.promises.rm(pidFile, { force: true }).catch(() => {});
+  return killed;
 }
 
 // IMPORTANTE: nunca usar fs.*Sync em letras de unidade — este mesmo processo serve
@@ -95,9 +166,10 @@ async function limparCacheAntigo(cacheDir, manter) {
 }
 
 class Mounter {
-  constructor({ rclonePath, cacheDir, log }) {
+  constructor({ rclonePath, cacheDir, log, pidFile }) {
     this.rclonePath = rclonePath;
     this.cacheDir = cacheDir;
+    this.pidFile = pidFile || null;
     this.log = log || (() => {});
     this.proc = null;
     this.mode = null;
@@ -109,6 +181,8 @@ class Mounter {
 
   async mount({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId }) {
     letter = String(letter || 'T').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'T';
+    // Never mistake our own running rclone (a remount without unmount) for a leftover.
+    if (!this.proc) await killStaleRclone(this.pidFile, { log: this.log });
     if (!isWindows) {
       if (!this.hasRclone()) throw new Error('The bundled rclone binary is missing.');
       const target = mountPath(letter);
@@ -122,8 +196,9 @@ class Mounter {
       return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, device: stat.dev });
     }
     if (await driveExists(letter)) throw new Error(`Drive ${letter}: is already in use. Pick another one.`);
-    if (this.hasRclone() && winfspInstalled()) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId });
-    if (!winfspInstalled()) this.log('WinFsp not found — using the native Windows mode (50 MB limit per file).');
+    const winfsp = winfspInstalled({ fresh: true });
+    if (this.hasRclone() && winfsp) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId });
+    if (!winfsp) this.log('WinFsp not found — using the native Windows mode (50 MB limit per file).');
     return this._mountNetUse({ letter, port });
   }
 
@@ -131,19 +206,21 @@ class Mounter {
     const target = mountPath(letter);
     label = normalizeVolumeLabel(label);
     this.cacheRemoteName = cacheRemoteName(userId, channelId);
-    fs.mkdirSync(this.cacheDir, { recursive: true });
+    // Async on purpose: this process also serves the WebDAV backend, so blocking fs calls here
+    // stall every request rclone (and therefore Explorer) is waiting on.
+    await fs.promises.mkdir(this.cacheDir, { recursive: true });
     // rclone buffers uploads in a temp folder. Without --temp-dir it uses the Windows temp
     // folder on C:, which can hold gigabytes during large copies. Keep it next to the cache.
     const tmpRclone = path.join(this.cacheDir, 'tmp');
-    fs.mkdirSync(tmpRclone, { recursive: true });
+    await fs.promises.mkdir(tmpRclone, { recursive: true });
     // Rclone hashes command-line/environment backend overrides into its VFS cache
     // name. A private named config keeps the cache stable across random HTTP ports
     // and tokens, while a different Telegram user or channel gets a different cache.
-    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tele2drive-rclone-'));
+    const configDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'tele2drive-rclone-'));
     const configPath = path.join(configDir, 'rclone.conf');
     const cleanupConfig = () => fs.promises.rm(configDir, { recursive: true, force: true }).catch(() => {});
     try {
-      fs.writeFileSync(configPath, `[${this.cacheRemoteName}]\ntype = webdav\nurl = http://127.0.0.1:${port}/\nbearer_token = ${token}\nvendor = other\n`, { mode: 0o600 });
+      await fs.promises.writeFile(configPath, `[${this.cacheRemoteName}]\ntype = webdav\nurl = http://127.0.0.1:${port}/\nbearer_token = ${token}\nvendor = other\n`, { mode: 0o600 });
     } catch (err) { await cleanupConfig(); throw err; }
     const args = [
       'mount', `${this.cacheRemoteName}:`, isWindows ? `${letter}:` : target,
@@ -157,9 +234,16 @@ class Mounter {
       '--vfs-read-chunk-size=16M',
       '--vfs-read-chunk-size-limit=256M',
       '--buffer-size=1M', // ícones/miniaturas leem pouco: não puxar 16 MB adiantados de cada arquivo
-      '--dir-cache-time=10s',
+      // Changes made through the mount invalidate rclone's directory cache themselves; the
+      // short value only matters for changes from other computers. 30 s instead of 10 s cuts
+      // the PROPFIND traffic Explorer's constant re-enumeration generates.
+      '--dir-cache-time=30s',
       '--poll-interval=0',
-      '--timeout=2h',
+      // The backend now times out stuck Telegram calls itself, so a stalled request no longer
+      // needs hours of slack; 15 min still covers finalizing a 256 MiB segment plus retries.
+      '--timeout=15m',
+      // Keep large copies from filling the disk that holds the write cache.
+      '--vfs-cache-min-free-space=2G',
       '--contimeout=30s',
       '--low-level-retries=20',
       '--transfers=2',
@@ -181,6 +265,12 @@ class Mounter {
     }); } catch (err) { await cleanupConfig(); throw err; }
     proc.once('close', cleanupConfig);
     this.proc = proc;
+    if (this.pidFile && proc.pid) {
+      const pidFile = this.pidFile;
+      fs.promises.mkdir(path.dirname(pidFile), { recursive: true })
+        .then(() => fs.promises.writeFile(pidFile, JSON.stringify({ pid: proc.pid, started: Date.now() })))
+        .catch(() => {});
+    }
     let lastErr = '';
     const RUIDO = /is recommended for this remote|symlinks not supported|have no hashes in common/i;
     const onData = (d) => { for (const s of d.toString().split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) { if (RUIDO.test(s)) continue; lastErr = s; this.log('[rclone]', s); } };
@@ -195,13 +285,11 @@ class Mounter {
       if (mounted) { this.mode = 'rclone'; this.letter = letter; return { mode: 'rclone', letter }; }
       await sleep(500);
     }
-    this.unmount();
+    await this.unmount();
     throw new Error('Timed out waiting for the drive to appear. ' + lastErr);
   }
 
-  _run(cmd, args) {
-    return new Promise((resolve) => execFile(cmd, args, { windowsHide: true }, (err, stdout, stderr) => resolve({ ok: !err, out: String(stdout) + String(stderr) })));
-  }
+  _run(cmd, args, ms = 30000) { return runCmd(cmd, args, ms); }
 
   async _mountNetUse({ letter, port }) {
     await this._run('sc', ['start', 'WebClient']);
@@ -211,19 +299,44 @@ class Mounter {
     return { mode: 'netuse', letter };
   }
 
+  /**
+   * Stops the mount. Bounded: every external command has a timeout and the rclone process tree
+   * is force-killed, so quitting can never hang here. rclone keeps unfinished uploads ("dirty"
+   * files) in its on-disk VFS cache and resumes them on the next mount, so a hard kill does not
+   * lose data; the cache folder is never touched here.
+   */
   async unmount() {
     const letter = this.letter;
-    if (this.mode === 'netuse' && letter) await this._run('net', ['use', `${letter}:`, '/delete', '/y']);
-    if (this.proc) {
-      const p = this.proc;
-      this.proc = null;
-      try { p.kill(); } catch {}
-      // garante que o processo saiu (o WinFsp desmonta junto)
-      if (isWindows) await this._run('taskkill', ['/PID', String(p.pid), '/T', '/F']);
-      else if (p.exitCode === null && p.signalCode === null) await Promise.race([new Promise((resolve) => p.once('exit', resolve)), sleep(5000)]);
-    }
+    const mode = this.mode;
+    const p = this.proc;
+    this.proc = null;
     this.mode = null; this.letter = null;
+    if (mode === 'netuse' && letter) await this._run('net', ['use', `${letter}:`, '/delete', '/y'], 15000);
+    if (p) {
+      const exited = p.exitCode !== null || p.signalCode !== null;
+      if (!exited) {
+        const waitExit = new Promise((resolve) => p.once('exit', resolve));
+        if (isWindows) {
+          // TerminateProcess on rclone itself first (instant), then the whole tree.
+          try { p.kill(); } catch {}
+          await killTree(p.pid);
+        } else {
+          await killTree(p.pid, { graceMs: 5000 });
+        }
+        await Promise.race([waitExit, sleep(5000)]);
+      }
+      if (this.pidFile) await fs.promises.rm(this.pidFile, { force: true }).catch(() => {});
+    }
+  }
+
+  /** Synchronous, for process 'exit'/crash handlers: make sure rclone does not outlive us. */
+  killSync() {
+    const p = this.proc;
+    if (!p || !p.pid || p.exitCode !== null || p.signalCode !== null) return;
+    try { p.kill(); } catch {}
+    killTreeSync(p.pid);
+    if (this.pidFile) { try { fs.rmSync(this.pidFile, { force: true }); } catch {} }
   }
 }
 
-module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, mountPath, cacheRemoteName, normalizeVolumeLabel };
+module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, mountPath, cacheRemoteName, normalizeVolumeLabel, killTree, killTreeSync, killStaleRclone, runCmd };

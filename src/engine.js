@@ -22,7 +22,23 @@ function normalizaTelefone(p) {
   return '+' + d;
 }
 
-const comTempo = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), ms))]);
+// Races `p` against a timeout and always clears the timer (a dangling timer per call kept the
+// event loop busy and delayed process exit).
+const comTempo = (p, ms) => {
+  let t;
+  const limite = new Promise((_, rej) => { t = setTimeout(() => rej(new Error('timed out')), ms); });
+  return Promise.race([Promise.resolve(p), limite]).finally(() => clearTimeout(t));
+};
+
+// UI refresh cadence. In the background (window hidden in the tray) nothing is rendered, so the
+// state is rebuilt far less often; the tray tooltip/menu still follows real changes.
+const EMIT_FG_MS = 250;
+const EMIT_BG_MS = 5000;
+// Background network work. While the window is hidden the checks are spaced out: a tray app
+// should not poll Telegram every minute for hours on end.
+const BUSCA_FG_MS = 60 * 1000, BUSCA_BG_MS = 5 * 60 * 1000;
+const PASTAS_FG_MS = 2 * 60 * 1000, PASTAS_BG_MS = 10 * 60 * 1000;
+const RECONCILIAR_FG_MS = 5 * 60 * 1000, RECONCILIAR_BG_MS = 30 * 60 * 1000;
 
 class Engine {
   /**
@@ -47,7 +63,9 @@ class Engine {
     this.tg = null;
     this.index = new IndexStore(path.join(dataDir, 'indice.json'));
     this.server = null;
-    this.mounter = new Mounter({ rclonePath, cacheDir: path.join(this._pastaCache(), 'cache'), log: this.log });
+    this.mounter = new Mounter({ rclonePath, cacheDir: path.join(this._pastaCache(), 'cache'), log: this.log, pidFile: path.join(dataDir, 'rclone.pid') });
+    this.segundoPlano = false;
+    this._encerrado = false;
     this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this.log('The drive was unmounted unexpectedly.'); this._emit(); };
     this.miniaturas = new Miniaturas({ dir: dataDir, index: this.index, letra: () => (this.mounter.mode === 'rclone' ? this.mounter.letter : null), log: this.log, onChange: () => this._emit() });
     this.user = null;
@@ -65,7 +83,40 @@ class Engine {
 
   async refreshLetters() { this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters; }
 
-  _emit() { clearTimeout(this._emitT); this._emitT = setTimeout(() => this.onState(this.state()), 100); }
+  /**
+   * Throttled state push. The previous trailing debounce rebuilt the whole state (an O(files x
+   * folders) scan, sync disk probes) and pushed it to the window and the tray up to 10 times a
+   * second during transfers, even with the window hidden. Now: at most one push per EMIT_FG_MS
+   * (EMIT_BG_MS while hidden), never starved by continuous activity, and none after shutdown.
+   */
+  _emit() {
+    if (this._encerrado || this._emitT) return;
+    const intervalo = this.segundoPlano ? EMIT_BG_MS : EMIT_FG_MS;
+    const espera = Math.max(0, (this._ultimoEmit || 0) + intervalo - Date.now());
+    this._emitT = setTimeout(() => {
+      this._emitT = null;
+      if (this._encerrado) return;
+      this._ultimoEmit = Date.now();
+      try { this.onState(this.state()); } catch {}
+    }, Math.max(espera, 16));
+  }
+
+  /** Window hidden in the tray (true) or visible (false). Slows UI pushes and background polling. */
+  setSegundoPlano(oculto) {
+    const v = !!oculto;
+    if (v === this.segundoPlano) return;
+    this.segundoPlano = v;
+    if (!v) { clearTimeout(this._emitT); this._emitT = null; this._ultimoEmit = 0; this._emit(); }
+  }
+
+  /** Folder list for the UI: Pastas.lista() walks every file per folder, so cache it per index revision. */
+  _pastasLista() {
+    const c = this._cachePastas;
+    if (c && c.rev === this.index.rev && Date.now() - c.at < 30000) return c.v;
+    const v = this.pastas.lista();
+    this._cachePastas = { rev: this.index.rev, at: Date.now(), v };
+    return v;
+  }
 
   state() {
     const s = this.index.stats();
@@ -286,7 +337,7 @@ class Engine {
     this.log('Signing in with the saved login...');
     this.status = 'reconectando';
     this._emit();
-    for (let t = 0; this.status === 'reconectando'; t++) {
+    for (let t = 0; this.status === 'reconectando' && !this._encerrado; t++) {
       try {
         this._newClient();
         await comTempo(this.tg.connect(), 25000);
@@ -301,12 +352,15 @@ class Engine {
         await this._afterLogin();
         return true;
       } catch (e) {
-        if (this.status !== 'reconectando') return false;
+        if (this.status !== 'reconectando' || this._encerrado) return false;
         const seg = Math.min(5 * (t + 1), 30);
         this._semRede = true;
         this.log(`No connection to Telegram (${e.errorMessage || e.message}). Retrying in ${seg}s...`);
         this._emit();
-        await new Promise((res) => { this._acordar = res; setTimeout(res, seg * 1000); });
+        await new Promise((res) => {
+          const t = setTimeout(() => { this._acordar = null; res(); }, seg * 1000);
+          this._acordar = () => { clearTimeout(t); this._acordar = null; res(); };
+        });
       } finally { this._semRede = this.status === 'reconectando' && this._semRede; }
     }
     return false;
@@ -390,7 +444,15 @@ class Engine {
   // ---------- Vários computadores: o índice no canal é mesclado com o local ----------
   _arqBase() { return path.join(this.dataDir, 'indice-base.json'); }
   _lerBase() { try { return JSON.parse(fs.readFileSync(this._arqBase(), 'utf8')); } catch { return null; } }
-  _gravarBase(json) { try { fs.writeFileSync(this._arqBase(), JSON.stringify(json)); } catch {} }
+  /** Async and serialized: the base copy is as large as the index and is written after every backup. */
+  _gravarBase(json) {
+    const txt = JSON.stringify(json), arq = this._arqBase(), tmp = arq + '.tmp';
+    this._filaBase = (this._filaBase || Promise.resolve())
+      .then(() => fs.promises.writeFile(tmp, txt))
+      .then(() => fs.promises.rename(tmp, arq))
+      .catch(() => {});
+    return this._filaBase;
+  }
 
   /** Junta o índice que outro computador salvou no canal com o deste computador. */
   _aplicarRemoto(remoto) {
@@ -441,7 +503,7 @@ class Engine {
       marcadas: chats.filter((c) => c.on).length, auto: this.config.syncAuto !== false, ultimaBusca: this._ultimaBusca || null,
       modo: this.config.syncModo === 'horario' ? 'horario' : 'intervalo', intervaloMin: this._intervaloSync(), horario: this.config.syncHorario || '03:00',
       proxima: this._proximaSync(),
-      pastas: this.pastas.lista(),
+      pastas: this._pastasLista(),
     };
   }
 
@@ -524,7 +586,11 @@ class Engine {
   _iniciarTimers() {
     this._pararTimers();
     this._parando = false;
-    this._tBusca = setInterval(() => { if (!this._sync) this.buscarMudancas().catch((e) => this.log('Change check failed:', e.message)); }, 60 * 1000);
+    this._tBusca = setInterval(() => {
+      if (this._sync || this._encerrado) return;
+      if (Date.now() - (this._ultimaBusca || 0) < (this.segundoPlano ? BUSCA_BG_MS : BUSCA_FG_MS) - 1000) return;
+      this.buscarMudancas().catch((e) => this.log('Change check failed:', e.message));
+    }, BUSCA_FG_MS);
     // sincronização automática: a cada X minutos ou todo dia num horário (Sincronizar > agenda)
     this._inicioTimers = Date.now();
     const auto = () => {
@@ -535,8 +601,14 @@ class Engine {
     };
     this._tSync = setInterval(auto, 30 * 1000);
     this._tSync1 = setTimeout(auto, 21 * 1000);
-    const pastas = () => { if (!this._sync) this.cicloPastas(false).catch((e) => this.log('Folders:', e.errorMessage || e.message)); };
-    this._tPastas = setInterval(pastas, 2 * 60 * 1000);
+    const pastas = () => {
+      if (this._sync || this._encerrado || this._cicloRodando) return;
+      if (Date.now() - (this._ultimoCiclo || 0) < (this.segundoPlano ? PASTAS_BG_MS : PASTAS_FG_MS) - 1000) return;
+      this._cicloRodando = true;
+      this._ultimoCiclo = Date.now();
+      this.cicloPastas(false).catch((e) => this.log('Folders:', e.errorMessage || e.message)).finally(() => { this._cicloRodando = false; });
+    };
+    this._tPastas = setInterval(pastas, PASTAS_FG_MS);
     this._tPastas1 = setTimeout(pastas, 10 * 1000);
   }
 
@@ -553,7 +625,7 @@ class Engine {
       await this.pastas.processarPendentes();
       await this.pastas.detectar();
       await this.pastas.importar();
-      const deviaReconciliar = completo || !this._ultimaReconciliacao || (Date.now() - this._ultimaReconciliacao >= 5 * 60 * 1000);
+      const deviaReconciliar = completo || !this._ultimaReconciliacao || (Date.now() - this._ultimaReconciliacao >= (this.segundoPlano ? RECONCILIAR_BG_MS : RECONCILIAR_FG_MS));
       if (deviaReconciliar) {
         this._ultimaReconciliacao = Date.now();
         await this.pastas.verificarApagados();
@@ -582,6 +654,7 @@ class Engine {
   _pararTimers() {
     this._parando = true;
     clearInterval(this._tBusca); clearInterval(this._tSync); clearTimeout(this._tSync1); clearInterval(this._tPastas); clearTimeout(this._tPastas1);
+    this._tBusca = this._tSync = this._tSync1 = this._tPastas = this._tPastas1 = null;
   }
 
   async _startServer() {
@@ -702,6 +775,7 @@ class Engine {
 
   _scheduleBackup() {
     clearTimeout(this._backupTimer);
+    if (this._encerrado) { this._backupTimer = null; return; }
     this._backupTimer = setTimeout(() => this.backupNow().catch((e) => this.log('Index backup failed:', e.message)), 30000);
   }
 
@@ -739,14 +813,57 @@ class Engine {
     this._emit();
   }
 
-  async shutdown() {
+  /**
+   * Stops timers, the mount and the local server. Every await is time-boxed so a hung Telegram
+   * call (index backup queued behind a long sync, a stalled upload keeping an HTTP connection
+   * open) can no longer keep the app from closing. Pending index changes are always saved locally
+   * first, so a skipped remote backup is retried on the next start.
+   * @param {object} [o]
+   * @param {number} [o.backupMs]  how long the final index backup to Telegram may take
+   */
+  async shutdown({ backupMs = 8000, passoMs = 15000 } = {}) {
     this._pararTimers();
     this.miniaturas.parar();
-    await this.mounter.unmount().catch(() => {});
-    if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }
-    try { this.index.saveNow(); } catch {}
-    if (this.server) { await this.server.close(); this.server = null; }
+    const passo = (nome, p, ms = passoMs) => comTempo(p, ms).catch((e) => { this.log(`Shutdown: ${nome} ${e.message === 'timed out' ? 'timed out' : 'failed: ' + e.message}`); });
+    await passo('unmount', this.mounter.unmount());
+    try { this.index.saveNow(); } catch (e) { this.log('Shutdown: could not save the index:', e.message); }
+    if (this.index.rev && this._backupTimer) {
+      clearTimeout(this._backupTimer); this._backupTimer = null;
+      await passo('index backup', this.backupNow(), backupMs);
+    }
+    if (this.server) {
+      const srv = this.server;
+      this.server = null;
+      const fechar = srv.close();
+      // Drop keep-alive and stalled connections so close() can finish.
+      try { if (srv.server && srv.server.closeAllConnections) srv.server.closeAllConnections(); } catch {}
+      await passo('local server', fechar, 5000);
+    }
+    await passo('index base copy', this._filaBase || Promise.resolve(), 3000);
     if (this.status === 'montado') this.status = 'conectado';
+  }
+
+  /**
+   * Final shutdown when the app quits: shutdown() plus the Telegram connection, all within
+   * `prazoMs`. Resolves even if a step never settles; the caller then force-exits.
+   */
+  async encerrar({ prazoMs = 20000 } = {}) {
+    if (this._encerrando) return this._encerrando;
+    this._encerrando = (async () => {
+      const fim = Date.now() + prazoMs;
+      const resto = () => Math.max(500, fim - Date.now());
+      // Stops the reconnect loop, UI pushes and timers from starting new work while we close.
+      this._encerrado = true;
+      clearTimeout(this._emitT); this._emitT = null;
+      if (this._acordar) this._acordar();
+      try { await comTempo(this.shutdown({ backupMs: Math.min(8000, prazoMs / 2), passoMs: Math.min(15000, prazoMs / 2) }), resto()); }
+      catch { this.log('Shutdown: deadline reached, forcing exit.'); }
+      clearTimeout(this._backupTimer); this._backupTimer = null;
+      if (this.pastas && this.pastas._timer) { clearTimeout(this.pastas._timer); this.pastas._timer = null; }
+      try { this.mounter.killSync(); } catch {}
+      if (this.tg) await comTempo(this.tg.disconnect(), Math.min(3000, resto())).catch(() => {});
+    })();
+    return this._encerrando;
   }
 }
 
