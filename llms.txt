@@ -1,0 +1,35 @@
+# TeleDrive
+
+> TeleDrive is a free, open-source desktop app that mounts private Telegram channels on your own Telegram account as a drive. On Windows 10 and 11 it appears as a drive letter in File Explorer (through WinFsp). macOS (macFUSE) and Linux (FUSE 3, AppImage) builds are experimental. There is no TeleDrive server: the app talks directly to Telegram with an API ID and hash that the user creates for free at my.telegram.org.
+
+Key facts:
+
+- Name: TeleDrive (formerly Tele2Drive). The GitHub repository and download filenames still use "Tele2Drive".
+- Platforms: Windows 10/11 x64 (supported), macOS Intel and Apple silicon (experimental, unsigned), Linux x64 AppImage (experimental).
+- Price: free. Maintained by sarthakkaushik927. Based on Tele2Drive by dimzfrantic and Xerife TeleDisco by Xerife Tech.
+- Not affiliated with Telegram. Beta software: users should keep separate copies of important files.
+- Features: mount as a drive letter; files over 256 MiB are split into segments and uploaded over pooled connections; direct-upload or full disk-cache modes; read cache for thumbnails; each drive folder becomes a private Telegram channel; sync of files from selected chats on a schedule without re-uploading; optional AES-256 encryption done on the user's computer before upload; SOCKS5 and MTProto proxy support; in-app updates verified against the GitHub release size and SHA-256, installed only on the user's click, with the previous version kept if installation fails; light, dark and system themes.
+- Sign-in: QR code or phone number plus code, with Telegram two-step verification supported.
+- Without WinFsp, the Windows fallback (WebDAV) is limited to 50 MB per file.
+
+## Docs
+
+- [Documentation](https://sarthakkaushik927.github.io/Tele2Drive/docs.html): install, Telegram app key, sign-in, using the drive, upload modes, large files, folders and channels, chat sync, encryption, proxy, tray and startup, updates, privacy, troubleshooting, build from source
+- [Install](https://sarthakkaushik927.github.io/Tele2Drive/docs.html#install): Windows installer, macOS DMG with macFUSE, Linux AppImage with fuse3
+- [Telegram app key](https://sarthakkaushik927.github.io/Tele2Drive/docs.html#app-key): how to create the api_id and api_hash at my.telegram.org
+- [Updates](https://sarthakkaushik927.github.io/Tele2Drive/docs.html#updates): verified in-app updates and recovery per platform
+- [Troubleshooting](https://sarthakkaushik927.github.io/Tele2Drive/docs.html#troubleshooting): drive not appearing, stuck uploads, sign-in errors, macOS Gatekeeper, Linux FUSE
+
+## Downloads
+
+- [Windows installer (.exe)](https://github.com/sarthakkaushik927/Tele2Drive/releases/latest/download/Tele2Drive-Public-Setup.exe): Windows 10 and 11 x64, includes WinFsp
+- [macOS disk image (.dmg)](https://github.com/sarthakkaushik927/Tele2Drive/releases/latest/download/Tele2Drive-Public-macOS.dmg): experimental, requires macFUSE
+- [Linux AppImage](https://github.com/sarthakkaushik927/Tele2Drive/releases/latest/download/Tele2Drive-Public-Linux.AppImage): experimental, requires FUSE 3
+- [Release notes](https://github.com/sarthakkaushik927/Tele2Drive/releases): changes in each build
+
+## Optional
+
+- [Source code](https://github.com/sarthakkaushik927/Tele2Drive): Electron, React, TypeScript
+- [README](https://github.com/sarthakkaushik927/Tele2Drive/blob/main/README.md): project overview and build instructions
+- [License](https://github.com/sarthakkaushik927/Tele2Drive/blob/main/LICENSE): terms of use and credits
+- [Report an issue](https://github.com/sarthakkaushik927/Tele2Drive/issues)
