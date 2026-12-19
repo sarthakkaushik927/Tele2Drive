@@ -113,7 +113,7 @@ class Engine {
     if (!v) { clearTimeout(this._emitT); this._emitT = null; this._ultimoEmit = 0; this._emit(); }
   }
 
-  /** Folder list for the UI: Pastas.lista() walks every file per folder, so cache it per index revision. */
+  /** Folder list for the UI: cache it per index revision. */
   _pastasLista() {
     const c = this._cachePastas;
     if (c && c.rev === this.index.rev && Date.now() - c.at < 30000) return c.v;
@@ -686,7 +686,7 @@ class Engine {
         await this.buscarMudancas().catch((e) => this.log('Could not check for changes:', e.message));
         await this.cicloPastas(true).catch((e) => this.log('Folders:', e.errorMessage || e.message));
         const chats = Object.values(this.index.meta.sync?.chats || {}).filter((c) => c.on);
-        if (!chats.length) { this.index.meta.sync = this.index.meta.sync || {}; this.index.meta.sync.ultimo = Date.now(); this.index.changed(); return 0; }
+        if (!chats.length) return 0;
         this.log(`Sincronizando ${chats.length} conversa(s)...`);
         this._emit();
         const n = await importarConversas(this.tg, this.index, chats, {

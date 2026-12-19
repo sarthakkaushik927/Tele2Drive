@@ -36,6 +36,7 @@ async function argsDoRclone(opcoes) {
     assert.ok(!b.some((x) => x.startsWith('--vfs-cache-poll-interval')));
     const c = await argsDoRclone({ comCache: false, cifrado: false });
     assert.ok(c.includes('--vfs-cache-mode=writes') && c.includes('--vfs-cache-max-age=168h'));
+    assert.ok(c.includes('--vfs-write-back=3s'), 'write-back delay coalesces immediate close/rename operations');
     console.log('OK rclone cache args follow encryption');
   }
 

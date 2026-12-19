@@ -33,7 +33,7 @@ flowchart LR
 
 ## Upload and mount lifecycle
 
-File managers may seek, preallocate and resize files. The rclone write cache stages files locally and uploads them when closed. Full cache mode also caches reads. Uploads commit to the index only after all Telegram segments complete. New segments are at most 256 MiB, with 512 KiB Telegram parts. Existing indexes remain readable.
+File managers may seek, preallocate and resize files. The rclone write cache stages files locally and begins upload after a three-second delay following close, allowing immediate rename operations to settle. Full cache mode also caches reads. Uploads commit to the index only after all Telegram segments complete. New segments are at most 256 MiB, with 512 KiB Telegram parts. Existing indexes remain readable.
 
 Upload parts travel over a pool of four dedicated MTProto connections (same auth key, separate sessions), with at most 12 parts in flight across all uploads. Every part attempt times out after 120 s and every download chunk after 60 s, so a dead socket after sleep or a network change cannot hang a transfer. Segment N is finalized in the background while segment N+1 streams.
 
@@ -46,6 +46,8 @@ Windows mounts use a drive letter with WinFsp. macOS and Linux use `~/Tele2Drive
 ## Resource and shutdown model
 
 The Electron main process also serves WebDAV, so anything that blocks it stalls rclone and therefore Explorer. Routine disk writes (log, index, index base copy, thumbnail list) are asynchronous; only the final shutdown save is synchronous. While the window is hidden in the tray, state pushes to the renderer stop, the tray menu is rebuilt only on change and background polling is spaced out (changes every 5 min, folders every 10 min, full reconciliation every 30 min).
+
+Folder counts use one traversal of file entries and their ancestors and are cached per index revision. Sync with no selected conversations avoids redundant index backup. Valid older abandoned numbered index snapshots are removed after loading the committed index, while potentially newer or unreadable snapshots are retained.
 
 Quitting is bounded: every shutdown step is time-boxed, the whole rclone process tree is killed (`taskkill /T /F` on Windows), and a forced exit follows after 25 s. The rclone PID is recorded so a leftover process from a crash is killed at the next start. On macOS and Linux a dead FUSE mount is detached before mounting and after unmounting.
 

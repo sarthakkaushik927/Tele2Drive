@@ -324,11 +324,19 @@ class Pastas {
   }
 
   lista() {
-    return Object.entries(this.mapa()).map(([k, e]) => {
-      let arquivos = 0;
-      if (!e.off) for (const n of this.index.nodes.values()) if (n.type === 'file' && keyOf(n.path).startsWith(k + '/')) arquivos++;
-      return { chave: k, path: e.path, title: e.title, off: !!e.off, apagado: !!e.apagado, arquivos };
-    }).sort((a, b) => a.path.localeCompare(b.path, 'pt-BR'));
+    const pastas = Object.entries(this.mapa());
+    const totais = new Map(pastas.filter(([, e]) => !e.off).map(([k]) => [k, 0]));
+    for (const n of this.index.nodes.values()) {
+      if (n.type !== 'file') continue;
+      let pai = parentOf(keyOf(n.path));
+      while (pai !== '/') {
+        if (totais.has(pai)) totais.set(pai, totais.get(pai) + 1);
+        pai = parentOf(pai);
+      }
+    }
+    return pastas.map(([k, e]) => ({
+      chave: k, path: e.path, title: e.title, off: !!e.off, apagado: !!e.apagado, arquivos: totais.get(k) || 0,
+    })).sort((a, b) => a.path.localeCompare(b.path, 'pt-BR'));
   }
 }
 

@@ -29,6 +29,9 @@ class DriveServer {
    * @param {object} o.storage  backend com uploadFile/readRange/deleteMessages
    * @param {string} [o.tmpDir] (não usado: o envio é direto, sem arquivo temporário)
    * @param {string} [o.token]  token Bearer exigido (rclone envia)
+   * @param {(...args: unknown[]) => void} [o.log]
+   * @param {() => void} [o.onActivity]
+   * @param {object} [o.ganchos]
    */
   constructor({ index, storage, tmpDir, token, log, onActivity, ganchos }) {
     this.index = index;

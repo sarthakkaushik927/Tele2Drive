@@ -421,7 +421,7 @@ ipcMain.handle('cifraTrocar', wrap((atual, nova) => engine.trocarSenhaCifra(atua
 // Ask GitHub at most once an hour; a failed background attempt still counts as an attempt so
 // a machine that is offline or rate limited does not hammer the API.
 ipcMain.handle('verificarAtualizacao', wrap(async (forcar) => {
-  const atual = app.getVersion();
+  const atual = require('./package.json').ciBuild || app.getVersion();
   if (forcar || atualizacao.precisaChecar(config.atualizacao)) {
     try {
       const r = await atualizacao.buscarRelease();

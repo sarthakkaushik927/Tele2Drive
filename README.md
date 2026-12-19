@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.11.1%20beta-2AABEE?style=for-the-badge" alt="Version 0.11.1 beta">
+  <img src="https://img.shields.io/badge/version-0.11.2%20beta-2AABEE?style=for-the-badge" alt="Version 0.11.2 beta">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/UI-English-3DFF9A?style=for-the-badge" alt="English UI">
 </p>
@@ -79,7 +79,7 @@ macOS and Linux support has passed automated checks only. It has not yet been ve
   retrying instead of losing the session.
 - **Drive in File Explorer:** drive letter of your choice, mounted automatically.
 - **Write cache:** files are staged locally to support normal file-manager seeking and resizing,
-  then uploaded as soon as the file closes. Full cache mode also caches reads. Choose the cache
+  then uploaded after a short write-back delay when the file closes. Full cache mode also caches reads. Choose the cache
   location and size in Options. Pending uploads remain on disk until Telegram confirms them.
 - **Optional encryption:** enable it in Options and every file is encrypted on your PC (AES-256)
   before it goes to Telegram. Only a scrambled file with a random name remains there — nobody can

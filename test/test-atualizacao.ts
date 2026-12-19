@@ -1,11 +1,10 @@
-'use strict';
 // Offline tests for src/atualizacao.js: version comparison, cache interval and the decision to
 // show the banner. No network: the release fetch is injected.
-const assert = require('assert');
-const A = require('../src/atualizacao');
+import { assert, executar } from './helpers.js';
+import * as A from '../src/atualizacao.js';
 
 let n = 0;
-function ok(nome, cond) {
+function ok(nome: string, cond: unknown) {
   assert.ok(cond, nome);
   n++;
   console.log('OK: ' + nome);
@@ -28,6 +27,11 @@ assert.strictEqual(A.comparar('v0.9.9', 'v0.10.0'), -1, 'numeric, not lexicograp
 assert.strictEqual(A.comparar('0.10.0', '0.10.1'), -1);
 assert.strictEqual(A.comparar('1.0.0', '0.99.99'), 1);
 assert.strictEqual(A.comparar('garbage', '0.10.0'), 0, 'unparseable compares as equal');
+assert.strictEqual(A.comparar('v0.11.1-ci.9.1', '0.11.1-ci.10.1'), -1);
+assert.strictEqual(A.comparar('v0.11.1-ci.10.2', '0.11.1-ci.10.1'), 1);
+assert.strictEqual(A.comparar('v0.11.1-ci.10.1', '0.11.1-ci.10.1'), 0);
+assert.strictEqual(A.comparar('0.11.1', 'v0.11.1-ci.10.1'), -1);
+assert.strictEqual(A.comparar('0.11.2', 'v0.11.1-ci.99.9'), 1);
 ok('comparar: numeric ordering, v prefix ignored, unparseable is neutral', true);
 
 // --- precisaChecar ---------------------------------------------------------------------------
@@ -42,7 +46,7 @@ assert.strictEqual(A.precisaChecar({ checadoEm: agora - 1000 }, agora, 500), tru
 ok('precisaChecar: no cache -> check, fresh -> skip, 1h -> check again', true);
 
 // --- avaliar ---------------------------------------------------------------------------------
-const cache = { tag: 'v0.11.0', url: 'https://github.com/dimzfrantic/Tele2Drive/releases/tag/v0.11.0' };
+const cache = { tag: 'v0.11.0', url: A.URL_PREFIXO + 'v0.11.0' };
 assert.deepStrictEqual(
   A.avaliar({ atual: '0.10.0', cache }),
   { versao: '0.11.0', url: cache.url },
@@ -59,9 +63,11 @@ assert.deepStrictEqual(
   'a newer release than the skipped one shows again',
 );
 ok('avaliar: offers only newer versions, honours "skip this version", rebuilds a missing url', true);
+assert.equal(A.avaliar({ atual: '0.11.1-ci.10.1', cache: { tag: 'v0.11.1-ci.10.1' } }), null);
+assert.equal(A.avaliar({ atual: '0.11.1-ci.10.1', cache: { tag: 'v0.11.1-ci.10.2' } })?.versao, '0.11.1-ci.10.2');
 
 // --- buscarRelease (injected fetch) -----------------------------------------------------------
-(async () => {
+executar('atualizacao', async () => {
   const r = await A.buscarRelease({ fetchJson: async () => ({ tag_name: 'v0.11.0', html_url: 'https://x/y' }) });
   assert.deepStrictEqual(r, { tag: 'v0.11.0', url: 'https://x/y' });
 
@@ -80,5 +86,5 @@ ok('avaliar: offers only newer versions, honours "skip this version", rebuilds a
   }
   ok('buscarRelease: rejects draft/prerelease/unparseable tags and falls back to the tag url', true);
 
-  console.log(`\nTUDO OK (${n} blocos, atualizacao)`);
-})().catch((e) => { console.error('FAILED:', e.message); process.exit(1); });
+  console.log(`${n} blocos, atualizacao`);
+});

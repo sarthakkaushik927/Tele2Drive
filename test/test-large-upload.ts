@@ -1,27 +1,25 @@
-'use strict';
-const assert = require('node:assert/strict');
-const { Readable } = require('node:stream');
-const { DriveServer, PART_SIZE } = require('../src/webdav');
-const { IndexStore } = require('../src/index-store');
-const { limparCacheAntigo, cacheRemoteName, normalizeVolumeLabel } = require('../src/mount');
-const os = require('node:os');
-const fs = require('node:fs');
-const path = require('node:path');
+import { assert, executar } from './helpers.js';
+import { Readable } from 'node:stream';
+import { DriveServer, PART_SIZE } from '../src/webdav.js';
+import { IndexStore } from '../src/index-store.js';
+import { limparCacheAntigo, cacheRemoteName, normalizeVolumeLabel } from '../src/mount.js';
+import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const MiB = 1024 * 1024;
 const chunk = Buffer.alloc(MiB);
 
-function request(size, known = true) {
+function request(size: number, known = true) {
   const body = Readable.from((function* () {
     for (let offset = 0; offset < size; offset += MiB) {
       yield chunk.subarray(0, Math.min(MiB, size - offset));
     }
   })());
-  body.headers = known ? { 'content-length': String(size) } : {};
-  return body;
+  return Object.assign(body, { headers: known ? { 'content-length': String(size) } : {} });
 }
 
-(async () => {
+executar('large upload', async () => {
   assert.equal(cacheRemoteName('123', '456'), cacheRemoteName(123, 456));
   assert.notEqual(cacheRemoteName('123', '456'), cacheRemoteName('124', '456'));
   assert.notEqual(cacheRemoteName('123', '456'), cacheRemoteName('123', '457'));
@@ -34,13 +32,13 @@ function request(size, known = true) {
   const index = new IndexStore(path.join(dir, 'index.json'));
   let id = 0;
   let failAt = Infinity;
-  const deleted = [];
+  const deleted: number[] = [];
   const storage = {
-    novoEnvio({ tamanho }) {
+    novoEnvio({ tamanho }: { tamanho: number | null }) {
       let bytes = 0;
       const msgId = ++id;
       return {
-        async escrever(buffer) { bytes += buffer.length; },
+        async escrever(buffer: Buffer) { bytes += buffer.length; },
         async concluir() {
           if (msgId === failAt) throw new Error('simulated Telegram failure');
           assert.ok(bytes <= PART_SIZE);
@@ -50,10 +48,10 @@ function request(size, known = true) {
         cancelar() {},
       };
     },
-    async deleteMessages(ids) { deleted.push(...ids); },
+    async deleteMessages(ids: number[]) { deleted.push(...ids); },
   };
   const server = new DriveServer({ index, storage });
-  const response = () => ({ writeHead(status) { this.status = status; }, end() {} });
+  const response = () => ({ status: 0, writeHead(status: number) { this.status = status; }, end() {} });
   try {
     const size = 2 * 1024 * MiB + 7;
     for (const known of [true, false]) {
@@ -61,12 +59,13 @@ function request(size, known = true) {
       const res = response();
       await server._put(request(size, known), res, name);
       assert.equal(res.status, 201);
-      const entry = index.get(name);
+      const entry: { size: number; parts: Array<{ size: number }> } | null = index.get(name);
+      assert.ok(entry);
       assert.equal(entry.size, size);
       assert.equal(entry.parts.length, Math.ceil(size / PART_SIZE));
       assert.equal(entry.parts.reduce((sum, part) => sum + part.size, 0), size);
       assert.ok(entry.parts.every((part) => part.size <= PART_SIZE));
-      assert.equal(entry.parts.at(-1).size, 7);
+      assert.equal(entry.parts.at(-1)?.size, 7);
     }
     const existing = index.get('/known.bin');
     failAt = id + 2;
@@ -91,7 +90,7 @@ function request(size, known = true) {
     assert.deepEqual(fs.readdirSync(path.join(cache, 'vfs')).sort(), ['active', 'corrupt', 'dirty', 'unknown']);
     console.log('OK: pending and unverifiable cache data preserved');
   } finally {
-    clearTimeout(index._saveTimer);
+    if (index._saveTimer) clearTimeout(index._saveTimer);
     fs.rmSync(dir, { recursive: true, force: true });
   }
-})().catch((err) => { console.error(err); process.exitCode = 1; });
+});

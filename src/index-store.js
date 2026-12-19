@@ -49,8 +49,26 @@ class IndexStore {
     try {
       const data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       this.fromJSON(data);
+      this._limparTemporarios(data.rev || 0).catch(() => {});
       return true;
     } catch { return false; }
+  }
+
+  // Only discard abandoned snapshots that are no newer than the successfully loaded index.
+  // A later or unreadable snapshot may contain changes from an interrupted save; retain it.
+  async _limparTemporarios(rev) {
+    const dir = path.dirname(this.file), prefix = path.basename(this.file) + '.';
+    for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.startsWith(prefix)) continue;
+      const suffix = entry.name.slice(prefix.length);
+      if (!/^\d+\.\d+\.tmp$/.test(suffix) || suffix.startsWith(`${process.pid}.`)) continue;
+      const file = path.join(dir, entry.name);
+      try {
+        const snapshot = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+        if (snapshot.app === 'xerife-teledisco' && snapshot.version === 1 && Array.isArray(snapshot.nodes) &&
+            Number.isFinite(snapshot.rev) && snapshot.rev <= rev) await fs.promises.rm(file, { force: true });
+      } catch {}
+    }
   }
 
   fromJSON(data) {

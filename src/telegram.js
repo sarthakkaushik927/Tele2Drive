@@ -30,7 +30,7 @@ const UP_GLOBAL = 12;                   // parts in flight across every upload (
 const UP_TIMEOUT = 120 * 1000;          // one part attempt; a silent dead socket otherwise hangs forever
 const UP_OCIOSO = 60 * 1000;            // close the idle upload connections after this
 const DOWN_TIMEOUT = 60 * 1000;         // one GetFile attempt
-const APP_VERSION = '0.11.1';
+const APP_VERSION = require('../package.json').version;
 
 /** OS reported to Telegram (shown in Settings > Devices); it used to say "Windows" everywhere. */
 function sistemaOperacional(platform = process.platform, release = os.release()) {

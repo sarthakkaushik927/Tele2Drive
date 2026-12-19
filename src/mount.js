@@ -303,7 +303,9 @@ class Mounter {
       `--vfs-cache-max-size=${cacheSizeGB || 10}G`,
       `--vfs-cache-max-age=${cifrado ? '1m' : '168h'}`,
       ...(cifrado ? ['--vfs-cache-poll-interval=30s'] : []),
-      `--vfs-write-back=${comCache ? '3s' : '0s'}`,
+      // A zero delay races Explorer's close-then-rename operations: rclone can upload
+      // the old name before its VFS has applied the rename. Let metadata changes settle.
+      '--vfs-write-back=3s',
       '--vfs-read-chunk-size=16M',
       '--vfs-read-chunk-size-limit=256M',
       '--buffer-size=1M', // ícones/miniaturas leem pouco: não puxar 16 MB adiantados de cada arquivo
@@ -327,7 +329,7 @@ class Mounter {
       '--no-checksum',
       `--config=${configPath}`,
     ];
-    this.log('Mounting with rclone at', target, comCache ? '(full disk cache)' : '(write cache, immediate upload)');
+    this.log('Mounting with rclone at', target, comCache ? '(full disk cache)' : '(write cache, short write-back delay)');
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^RCLONE_/i.test(key)));
     let proc;
     try { proc = spawn(this.rclonePath, args, {

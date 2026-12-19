@@ -4,12 +4,14 @@
 // means it can live side by side with the personal build.
 const pkg = require('../package.json');
 const base = pkg.build;
+const ciBuild = process.env.GITHUB_ACTIONS === 'true' && /^\d+$/.test(process.env.GITHUB_RUN_NUMBER || '') && /^\d+$/.test(process.env.GITHUB_RUN_ATTEMPT || '')
+  ? `${pkg.version}-ci.${process.env.GITHUB_RUN_NUMBER}.${process.env.GITHUB_RUN_ATTEMPT}` : undefined;
 
 module.exports = {
   ...base,
   appId: 'com.dimzfrantic.tele2drive.public',
   // baked into the packaged package.json; main.js uses it to pick a separate data folder
-  extraMetadata: { variant: 'public' },
+  extraMetadata: { variant: 'public', ...(ciBuild ? { ciBuild } : {}) },
   productName: 'Tele2Drive Public',
   extraResources: [{
     from: 'vendor',

@@ -9,6 +9,7 @@ const http = require('node:http');
 const { IndexStore } = require('../src/index-store');
 const { DriveServer } = require('../src/webdav');
 const { TelegramStorage } = require('../src/telegram');
+const { Engine } = require('../src/engine');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const readRev = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).rev;
@@ -17,6 +18,19 @@ const readRev = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).rev;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tele2drive-mainthread-'));
   const realWriteSync = fs.writeFileSync, realWrite = fs.promises.writeFile, realStatSync = fs.statSync;
   try {
+    // A sync with no selected chats checks for changes but does not bump the index revision.
+    {
+      const engine = new Engine({ dataDir: path.join(dir, 'empty-sync'), rclonePath: 'x', config: {}, saveConfig: () => {} });
+      let checks = 0;
+      engine.buscarMudancas = async () => { checks++; };
+      engine.cicloPastas = async () => { checks++; };
+      const rev = engine.index.rev;
+      assert.equal(await engine.sincronizar(), 0);
+      assert.equal(checks, 2);
+      assert.equal(engine.index.rev, rev);
+      await engine.encerrar({ prazoMs: 500 });
+      console.log('OK: empty chat sync avoids unnecessary index backup');
+    }
     // 1. Routine (debounced) saves never use synchronous writes, and land atomically.
     {
       const file = path.join(dir, 'a', 'index.json');
@@ -67,6 +81,24 @@ const readRev = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).rev;
       assert.equal(readRev(file), shutdownRev, 'stale async write did not overwrite saveNow');
       assert.ok(fs.readdirSync(dir).every((n) => !n.startsWith('c.json.')), 'stale temporary file removed');
       console.log('OK: synchronous shutdown save wins over an in-flight async save');
+    }
+
+    // A successful load cleans only older, complete snapshots from abandoned saves.
+    {
+      const file = path.join(dir, 'cleanup.json');
+      const index = new IndexStore(file);
+      index.mkdir('/folder'); index.saveNow();
+      const snapshot = index.toJSON();
+      const old = `${file}.0.1.tmp`, newer = `${file}.0.2.tmp`, unclear = `${file}.0.3.tmp`;
+      fs.writeFileSync(old, JSON.stringify(snapshot));
+      fs.writeFileSync(newer, JSON.stringify({ ...snapshot, rev: snapshot.rev + 1 }));
+      fs.writeFileSync(unclear, '{');
+      assert.equal(index.load(), true);
+      await index._limparTemporarios(index.rev);
+      assert.equal(fs.existsSync(old), false);
+      assert.equal(fs.existsSync(newer), true);
+      assert.equal(fs.existsSync(unclear), true);
+      console.log('OK: stale snapshots cleaned, newer or unreadable snapshots preserved');
     }
 
     // 4. A failed async save is reported, not thrown, and does not touch the previous file.

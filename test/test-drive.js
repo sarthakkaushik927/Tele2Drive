@@ -15,7 +15,21 @@ const { Mounter, freeLetters, cacheRemoteName } = require('../src/mount');
 class FakeStorage {
   constructor(dir) { this.dir = dir; this.n = 1; this.uploads = 0; this.deleted = []; fs.mkdirSync(dir, { recursive: true }); }
   async uploadFile(local, name, caption, onP) { const id = this.n++; fs.copyFileSync(local, path.join(this.dir, String(id))); this.uploads++; onP && onP(1); return { msgId: id, size: fs.statSync(local).size }; }
-  novoEnvio() { const ch = []; return { escrever: async (b) => { ch.push(Buffer.from(b)); }, concluir: async () => { const id = this.n++; const d = Buffer.concat(ch); fs.writeFileSync(path.join(this.dir, String(id)), d); this.uploads++; return { msgId: id, size: d.length }; }, cancelar() {} }; }
+  novoEnvio() {
+    const id = this.n++, file = path.join(this.dir, String(id));
+    const opened = fsp.open(file, 'w');
+    let size = 0;
+    return {
+      escrever: async (b) => {
+        const handle = await opened;
+        let offset = 0;
+        while (offset < b.length) offset += (await handle.write(b, offset, b.length - offset)).bytesWritten;
+        size += b.length;
+      },
+      concluir: async () => { await (await opened).close(); this.uploads++; return { msgId: id, size }; },
+      cancelar: () => { opened.then((handle) => handle.close()).then(() => fsp.rm(file, { force: true })).catch(() => {}); },
+    };
+  }
   async deleteMessages(ids) { for (const id of ids) { fs.rmSync(path.join(this.dir, String(id)), { force: true }); this.deleted.push(id); } }
   async *readRange(pt, s, e) { const id = typeof pt === 'object' ? pt.msgId : pt; const fd = fs.openSync(path.join(this.dir, String(id)), 'r'); try { let pos = s; while (pos <= e) { const len = Math.min(1 << 20, e - pos + 1); const b = Buffer.alloc(len); const r = fs.readSync(fd, b, 0, len, pos); if (!r) break; yield b.subarray(0, r); pos += r; } } finally { fs.closeSync(fd); } }
 }
@@ -24,11 +38,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
 
 (async () => {
+  const largeTest = process.argv.includes('--large');
+  if (largeTest) {
+    const space = await fsp.statfs(os.tmpdir());
+    assert.ok(space.bavail * space.bsize >= 7 * 1024 ** 3, 'The optional multi-GiB test requires 7 GiB free in the temporary directory');
+  }
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'teledisco-test-'));
   const index = new IndexStore(path.join(base, 'indice.json'));
   const storage = new FakeStorage(path.join(base, 'fake-telegram'));
   const token = 'tok' + Date.now();
   const server = new DriveServer({ index, storage, tmpDir: path.join(base, 'temp'), token, log: console.log });
+  if (process.env.TELE2DRIVE_TEST_TRACE) {
+    const handle = server._handle.bind(server);
+    server._handle = (req, res) => {
+      res.once('finish', () => console.log('WebDAV', req.method, req.url, req.headers.destination || '', res.statusCode));
+      return handle(req, res);
+    };
+  }
   const port = await server.listen(0);
   console.log('servidor na porta', port);
 
@@ -65,10 +91,11 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
 
   // 2) montagem real
   const letter = (await freeLetters()).reverse()[0];
+  assert.ok(letter, 'A free Windows drive letter is required for the integration test');
   const mounter = new Mounter({ rclonePath: path.join(__dirname, '..', 'vendor', 'rclone.exe'), cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a) });
-  const m = await mounter.mount({ letter, port, token, label: 'TeleDiscoTeste', cacheSizeGB: 1, userId: '1', channelId: '2' });
-  console.log('montado', m);
   try {
+    const m = await mounter.mount({ letter, port, token, label: 'TeleDiscoTeste', cacheSizeGB: largeTest ? 4 : 1, userId: '1', channelId: '2' });
+    console.log('montado', m);
     const root = `${letter}:\\`;
     const ls = await fsp.readdir(root);
     assert.deepStrictEqual(ls, ['Pasta A']);
@@ -106,6 +133,32 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
     assert.ok(index.get('/Nova Pasta/nota-movida.txt'), 'renomear entre pastas falhou');
     console.log('OK: escrita, pastas e mover pela unidade');
 
+    if (largeTest) {
+      const size = 2051 * 1024 * 1024;
+      const file = path.join(root, 'Nova Pasta', 'multi-gib.bin');
+      const expected = crypto.createHash('sha256');
+      const chunk = Buffer.alloc(1024 * 1024);
+      const start = Date.now();
+      const out = await fsp.open(file, 'w');
+      try {
+        for (let i = 0; i < size / chunk.length; i++) {
+          chunk.writeUInt32LE(i);
+          expected.update(chunk);
+          let offset = 0;
+          while (offset < chunk.length) offset += (await out.write(chunk, offset, chunk.length - offset)).bytesWritten;
+        }
+      } finally { await out.close(); }
+      const deadline = Date.now() + 180000;
+      while (Date.now() < deadline && index.get('/Nova Pasta/multi-gib.bin')?.size !== size) await sleep(500);
+      const entry = index.get('/Nova Pasta/multi-gib.bin');
+      assert.equal(entry?.size, size, 'multi-GiB upload reached the index');
+      assert.equal(entry.parts.length, 9, 'large payload split into independent Telegram documents');
+      const actual = crypto.createHash('sha256');
+      for (const part of entry.parts) for await (const b of storage.readRange(part, 0, part.size - 1)) actual.update(b);
+      assert.equal(actual.digest('hex'), expected.digest('hex'), 'all bytes preserved across the mounted filesystem');
+      console.log(`OK: 2051 MiB actual drive write, 9 segments and matching SHA-256 (${((Date.now() - start) / 1000).toFixed(1)} seconds, local simulated storage)`);
+    }
+
     await fsp.rm(path.join(root, 'Nova Pasta'), { recursive: true, force: true });
     for (let i = 0; i < 40 && index.get('/Nova Pasta'); i++) await sleep(500);
     assert.ok(!index.get('/Nova Pasta'), 'apagar pasta falhou');
@@ -115,6 +168,9 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
   } finally {
     await mounter.unmount();
     await server.close();
+    clearTimeout(index._saveTimer);
+    await index._saveChain;
+    await fsp.rm(base, { recursive: true, force: true });
   }
   console.log('\nTODOS OS TESTES PASSARAM');
   process.exit(0);

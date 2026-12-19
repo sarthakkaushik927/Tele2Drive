@@ -15,6 +15,9 @@ for (const archive of archives) {
   assert.ok(!files.some((file) => /chave-api\.dat$/.test(file)), `App key included in ${archive}`);
   const pkg = JSON.parse(asar.extractFile(archive, 'package.json').toString());
   assert.equal(pkg.variant, 'public');
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    assert.equal(pkg.ciBuild, `${pkg.version}-ci.${process.env.GITHUB_RUN_NUMBER}.${process.env.GITHUB_RUN_ATTEMPT}`);
+  }
   assert.ok(files.some((file) => /renderer[/\\]bundle\.js$/.test(file)), 'Renderer bundle missing');
   console.log(`Verified public package: ${archive}`);
 }

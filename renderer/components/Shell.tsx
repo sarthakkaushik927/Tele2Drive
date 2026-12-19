@@ -73,7 +73,7 @@ export const Footer = memo(function Footer() {
   return (
     <footer className="rodape shrink-0">
       <span>Modified by <b>dimzfrantic</b> · Based on Xerife TeleDisco</span>
-      <span id="versaoApp">{versao ? 'v' + versao : 'v0.11.1'}</span>
+      <span id="versaoApp">{versao ? 'v' + versao : ''}</span>
     </footer>
   );
 });

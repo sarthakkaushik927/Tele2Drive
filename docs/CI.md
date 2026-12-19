@@ -1,6 +1,6 @@
 # CI and release pipeline
 
-The workflow is `.github/workflows/release.yml`.
+The packaging and publication workflow is `.github/workflows/release.yml`. `.github/workflows/ci.yml` independently runs lint/typecheck, test shards on Windows/macOS/Linux and Electron UI probes on Windows/Linux.
 
 ```mermaid
 flowchart TD
@@ -23,6 +23,8 @@ Each parallel build shard installs the frozen pnpm lockfile, builds the React/Ta
 
 All three shards must succeed before publishing. The publication job checks that its commit is still the head of `main`, publishes a draft only after all assets are present, then deletes earlier workflow-generated releases and tags. Artifacts use a one-day retention period and are deleted after successful publication. Pull requests build without publishing.
 
+CI packages embed the published version's run number and attempt in `package.json` metadata. The app compares these build identifiers within a patch version, so a later push-generated release can trigger an update notice even when the base version has not changed.
+
 ## Local commands
 
 ```sh
@@ -33,3 +35,5 @@ corepack pnpm start
 ```
 
 For a public platform build, run `python build/fetch-vendor.py windows`, `macos` or `linux`, followed by `corepack pnpm dist:public`. Packages are unsigned. macOS and Linux require their filesystem driver prerequisites. The real mount integration tests remain separate from the CI HTTP test.
+
+On Windows with WinFsp installed and the verified vendor binaries present, `node test/test-drive.js` mounts a disposable drive using local simulated Telegram storage. `node test/test-drive.js --large` also writes 2051 MiB, verifies nine segments and the complete SHA-256 hash, and requires at least 7 GiB free in the temporary directory. Both tests unmount and clean the disposable files; neither uses a Telegram account.

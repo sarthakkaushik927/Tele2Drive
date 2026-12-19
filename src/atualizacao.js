@@ -1,7 +1,7 @@
 'use strict';
 // Looks for a newer GitHub release and decides whether to tell the user about it.
 // No Electron here on purpose: the network call is injectable and the rest is pure, so it can be
-// tested in plain node (test/test-atualizacao.js).
+// tested offline in test/test-atualizacao.ts.
 
 const https = require('https');
 
@@ -25,6 +25,16 @@ function comparar(a, b) {
   for (let i = 0; i < 3; i++) {
     if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1;
   }
+  // CI releases have a monotonically increasing run number and attempt. A manually
+  // built copy without this suffix is older than a published CI build of that version.
+  const build = (v) => {
+    const m = String(v).match(/-ci\.(\d+)\.(\d+)$/);
+    return m ? [Number(m[1]), Number(m[2])] : [0, 0];
+  };
+  const ca = build(a), cb = build(b);
+  for (let i = 0; i < 2; i++) {
+    if (ca[i] !== cb[i]) return ca[i] < cb[i] ? -1 : 1;
+  }
   return 0;
 }
 
@@ -37,6 +47,7 @@ function precisaChecar(cache, agora = Date.now(), intervalo = INTERVALO_MS) {
 
 // What to show the user: null, or { versao, url } for a release newer than the running one.
 // A version the user chose to skip stays hidden until something even newer shows up.
+/** @param {{atual: string, cache: {tag?: string, url?: string} | null | undefined, ignorada?: string | null}} options */
 function avaliar({ atual, cache, ignorada }) {
   if (!cache || !cache.tag) return null;
   if (comparar(cache.tag, atual) <= 0) return null;

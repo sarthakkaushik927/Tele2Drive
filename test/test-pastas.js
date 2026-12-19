@@ -190,6 +190,20 @@ function req(port, method, p, body, headers = {}) {
   assert.ok(!index.get('/TombCh/old.txt'), 'importar skips file blocked by newer tombstone');
   console.log('OK: importar respects tombstones');
 
+  // Folder counts include nested files, match case-insensitively, and exclude disabled folders.
+  {
+    const countIndex = new IndexStore(path.join(tmp, 'counts.json'));
+    countIndex.meta.pastas = { '/a': { path: '/A', title: 'A' }, '/a/nested': { path: '/A/Nested', title: 'Nested' }, '/ab': { path: '/AB', title: 'AB', off: true } };
+    countIndex.mkdirp('/A/Nested'); countIndex.mkdirp('/AB');
+    countIndex.putFile('/A/one.txt', { size: 1, parts: [] });
+    countIndex.putFile('/a/Nested/two.txt', { size: 1, parts: [] });
+    countIndex.putFile('/AB/three.txt', { size: 1, parts: [] });
+    const counts = new Pastas({ index: countIndex }).lista();
+    assert.deepStrictEqual(Object.fromEntries(counts.map((e) => [e.chave, e.arquivos])), { '/a': 2, '/a/nested': 1, '/ab': 0 });
+    countIndex.saveNow();
+    console.log('OK: folder counts include nested files and exclude disabled folders');
+  }
+
   await srv.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('TUDO OK');

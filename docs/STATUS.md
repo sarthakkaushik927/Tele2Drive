@@ -18,6 +18,8 @@
 - #12 warning text is present in the Options encryption card and explains that pending uploads remain plaintext locally.
 - #13: the runtime-generated PowerShell thumbnail worker has been removed. The actual antivirus detection still needs testing on a newly built installer.
 - Stale rclone PID cleanup now checks the executable name on Windows, macOS and Linux before terminating a process. Unrelated processes are left running if the OS has reused a PID.
+- Folder counts are computed in one file traversal with ancestor counting. Syncing with zero selected conversations no longer changes the index revision. Loading a valid index removes older complete temporary snapshots, preserving newer or unreadable snapshots.
+- The patch version is now 0.11.2. CI packages carry their run/attempt identifier so the update checker detects newer push-generated builds of the same version.
 
 ## Verification
 
@@ -26,20 +28,22 @@ On 2026-12-19:
 - CI run 3 succeeded on all three shards and published `v0.11.1-ci.3.1` with the Windows `.exe`, macOS universal `.dmg` and Linux `.AppImage`; run artifacts were deleted. That release predates the reliability commits above.
 - Offline tests passed locally for every changed area: `test-upload-pipeline` (pool, global cap, dead-connection timeout, cancellation, 2051 MiB split into 9 segments, background finalization failure), `test-encerrar` (bounded quit with hung steps, process-tree kill, stale rclone cleanup, throttled state pushes, background intervals, rclone flags), `test-main-thread`, `test-fuse`, `test-cache-cifra`, `test-proxy`, plus the existing suite.
 - Electron UI probes passed: login flow, update banner and the new React renderer probe (coalescing, hidden pause, actions).
-- Resumed work: renderer build, strict typecheck, all 41 preload IPC declarations, full offline regression suite and HTTP integration passed locally with subprocess access. Oxlint reports existing warnings; no errors. The previous hosted test run failed because non-Windows stale PID cleanup did not verify process identity, and the older revision lacked typed proxy channels. Both are addressed in the current local revision; awaiting a fresh hosted run.
+- Resumed work: renderer build, strict typecheck, all 41 preload IPC declarations, full offline regression suite and HTTP integration passed locally with subprocess access. Oxlint reports existing warnings; no errors. The previous hosted test run failed because non-Windows stale PID cleanup did not verify process identity, and the older revision lacked typed proxy channels. Both are addressed.
+- Hosted [CI run 50472198046](https://github.com/sarthakkaushik927/Tele2Drive/actions/runs/50472198046) and [release run 50472198098](https://github.com/sarthakkaushik927/Tele2Drive/actions/runs/50472198098) passed for commit `1fdc42d`. The repository held exactly one release `v0.11.1-ci.5.1` with all three platform assets. This preceded the subsequent optimization and TypeScript test changes.
+- Strict TypeScript checks and migrated update, parent-folder and large-upload tests passed locally, as did the folder-count, no-op sync and temporary snapshot regressions. For the 0.11.2 patch, the frozen pnpm install, complete local CI suite and all three Electron UI probes passed.
+- Real Windows WinFsp integration (local fake Telegram storage, pinned rclone 1.76.0): temporary `Z:` mount succeeded, authenticated read and a 12 MiB out-of-order write reached storage. The initial test revealed a close/rename race: zero-second write-back uploaded the previous filename before rclone applied the rename. WebDAV tracing reproduced it. A three-second write-back delay fixed the observed failure; the complete real-drive test then passed read, seek/resize, immediate rename, recursive deletion and unmount. The test removes its temporary data after unmounting.
+- The optional `--large` real Windows drive regression passed with 2051 MiB, nine 256 MiB-or-smaller segments and identical reconstructed SHA-256. The mounted write and simulated storage verification took 24.5 seconds (the local WebDAV upload took 12 seconds). Recursive cancellation-free cleanup and unmount passed. These times measure local simulated storage, so they do not establish actual Telegram throughput.
 
 All Telegram traffic in these tests is simulated. Not yet verified:
 
 - Real upload throughput with the connection pool, multi-GB uploads, the 1.9 GB stall, and transfers through a real proxy.
-- WinFsp/Explorer responsiveness over hours, CPU/memory/handles while hidden in the tray, quitting from the tray during a real upload, Windows logoff with the app running.
+- WinFsp/Explorer responsiveness over hours, CPU/memory/handles while hidden in the tray, quitting from the tray during a real Telegram upload, Windows logoff with the app running. The real WinFsp integration and 2051 MiB mounted-file regression passed against local simulated storage.
 - Real macOS (macFUSE) and Linux (fuse3, AppImage on Ubuntu 22.04/24.04) mounts.
 - An encrypted mount remounting when encryption is toggled.
 
 ## TODO
 
-- Convert the main-process JavaScript (`main.js`, `preload.js`, `src/`, `build/`, `test/`) to TypeScript, tests first. Approved by the owner on 2026-12-19; start after the in-progress items land.
-- `src/pastas.js` `lista()` costs folders × files (cached in the engine now); `sincronizar()` marks the index changed even with no chats selected.
-- Clean up leftover `indice.json.*.tmp` files on load.
+- Continue the approved TypeScript migration, tests first. `test-atualizacao.ts`, `test-parent-folder.ts` and `test-large-upload.ts` now use typed imports, fixtures and the shared test runner; `test:offline` uses the pinned `tsx` executor for them. Remaining JavaScript tests, main process, preload, `src/` and `build/` are pending.
 
 ## Remaining parent issues
 

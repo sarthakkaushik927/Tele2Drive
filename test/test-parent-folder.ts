@@ -1,30 +1,30 @@
-'use strict';
 // Regression guard for two upload paths that used to lose files:
 //   1. folder names with '#' (seen in the field: #MASTER/DaVinci_Resolve_...exe)
 //   2. a PUT that arrives before the folder's MKCOL landed -> parent missing
-const assert = require('assert');
-const os = require('os');
-const path = require('path');
-const fs = require('fs');
-const http = require('http');
-const { IndexStore } = require('../src/index-store');
-const { DriveServer } = require('../src/webdav');
+import { assert, executar } from './helpers.js';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+import http from 'node:http';
+import { IndexStore } from '../src/index-store.js';
+import { DriveServer } from '../src/webdav.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdparent-'));
 
 class FakeTG {
-  constructor() { this.msgs = new Map(); this.n = 1; }
-  postar(nome, dados, legenda) {
+  msgs = new Map<number, { id: number; date: number; message: string; info: { name: string; size: number; mime: string }; data: Buffer }>();
+  n = 1;
+  postar(nome: string, dados: Buffer, legenda?: string) {
     const id = this.n++;
     this.msgs.set(id, { id, date: Math.floor(Date.now() / 1000), message: legenda || '', info: { name: nome, size: dados.length, mime: '' }, data: dados });
     return id;
   }
-  async uploadFile(local, name, caption) { const d = fs.readFileSync(local); return { msgId: this.postar(name, d, caption), size: d.length }; }
-  novoEnvio({ nome }) {
-    const ch = [];
+  async uploadFile(local: string, name: string, caption?: string) { const d = fs.readFileSync(local); return { msgId: this.postar(name, d, caption), size: d.length }; }
+  novoEnvio({ nome }: { nome: string }) {
+    const ch: Buffer[] = [];
     return {
-      escrever: async (b) => { ch.push(Buffer.from(b)); },
-      concluir: async (caption) => { const d = Buffer.concat(ch); return { msgId: this.postar(nome, d, caption), size: d.length }; },
+      escrever: async (b: Buffer) => { ch.push(Buffer.from(b)); },
+      concluir: async (caption?: string) => { const d = Buffer.concat(ch); return { msgId: this.postar(nome, d, caption), size: d.length }; },
       cancelar() {},
     };
   }
@@ -33,13 +33,13 @@ class FakeTG {
   async mensagensExistem() { return []; }
 }
 
-const req = (port, method, p, body) => new Promise((resolve, reject) => {
+const req = (port: number, method: string, p: string, body?: Buffer) => new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
   const r = http.request({
     host: '127.0.0.1', port, method,
     path: p.split('/').map(encodeURIComponent).join('/'),
     headers: { Authorization: 'Bearer t', 'Content-Length': body ? body.length : 0 },
   }, (res) => {
-    const ch = []; res.on('data', (c) => ch.push(c));
+    const ch: Buffer[] = []; res.on('data', (c: Buffer) => ch.push(c));
     res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(ch).toString() }));
   });
   r.on('error', reject);
@@ -47,11 +47,11 @@ const req = (port, method, p, body) => new Promise((resolve, reject) => {
   r.end();
 });
 
-(async () => {
+executar('parent folder', async () => {
   const index = new IndexStore(path.join(tmp, 'i.json'));
   const tg = new FakeTG();
   const srv = new DriveServer({ index, storage: tg, tmpDir: path.join(tmp, 't'), token: 't', log: () => {} });
-  const port = await srv.listen(0);
+  const port = Number(await srv.listen(0));
 
   // 1) '#' in a folder name must work end to end
   assert.strictEqual((await req(port, 'MKCOL', '/#MASTER')).status, 201);
@@ -59,7 +59,7 @@ const req = (port, method, p, body) => new Promise((resolve, reject) => {
   assert.strictEqual(put1.status, 201, 'PUT into #MASTER must succeed');
   const f1 = index.get('/#MASTER/DaVinci.exe');
   assert.ok(f1 && f1.type === 'file' && f1.parts.length === 1, 'file indexed with its message part');
-  assert.strictEqual(tg.msgs.get(f1.parts[0].msgId).info.size, 7, 'bytes reached the storage');
+  assert.strictEqual(tg.msgs.get(f1.parts[0].msgId)?.info.size, 7, 'bytes reached the storage');
   console.log('OK: folder name with # uploads fine');
 
   // 2) PUT whose parent folder was never created (MKCOL lost) must self-heal, not 409
@@ -69,7 +69,7 @@ const req = (port, method, p, body) => new Promise((resolve, reject) => {
   assert.ok(index.get('/Sem MKCOL/Sub'), 'nested folder created');
   const f2 = index.get('/Sem MKCOL/Sub/arquivo.bin');
   assert.ok(f2 && f2.type === 'file', 'file indexed under the created folders');
-  assert.strictEqual(tg.msgs.get(f2.parts[0].msgId).data.toString(), 'abc', 'content intact');
+  assert.strictEqual(tg.msgs.get(f2.parts[0].msgId)?.data.toString(), 'abc', 'content intact');
   console.log('OK: upload into a missing folder is healed, not lost');
 
   // 3) a PUT onto an existing directory is still refused
@@ -80,4 +80,4 @@ const req = (port, method, p, body) => new Promise((resolve, reject) => {
   await srv.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('ALL OK');
-})().catch((e) => { console.error('FAILED:', e); process.exit(1); });
+});
