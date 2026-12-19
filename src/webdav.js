@@ -248,29 +248,55 @@ class DriveServer {
     const total = cl !== undefined && /^\d+$/.test(cl) ? Number(cl) : null;
     const nPartes = total !== null ? Math.max(1, Math.ceil(total / PART_SIZE)) : null;
     const chave = this.ganchos.chaveCifra ? this.ganchos.chaveCifra() : null;
-    const parts = [];
+    const parts = [];          // finalized segments, by segment number
     const t = this._track('enviando', name, total || 0);
-    let ref = null, envio = null, noEnvio = 0, enviadoAntes = 0;
+    let ref = null, envio = null, noEnvio = 0, nSeg = 0;
+    // Segment N is finalized (wait for its last parts + messages.sendMedia, which makes Telegram
+    // assemble up to 256 MiB) in the background while segment N+1 keeps streaming. At most one
+    // finalization runs at a time, so ordering and memory stay bounded.
+    let finalizando = null, erroFundo = null;
+    const abertos = new Map();  // envio -> segment number, until finalized or cancelled
+    const progresso = new Map(); // segment -> bytes acknowledged by Telegram
+    const atualizar = () => {
+      let n = 0;
+      for (const v of progresso.values()) n += v;
+      t.done = n;
+      if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); }
+    };
     let old;
     try {
       ref = this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null;
       const abrir = () => {
-        const i = parts.length;
+        const i = nSeg++;
         const tam = total !== null ? Math.min(PART_SIZE, total - i * PART_SIZE) : null;
         const multi = nPartes === null ? null : nPartes > 1;
         const nomeTg = chave ? `${crypto.randomBytes(8).toString('hex')}.tdc` : (multi || (multi === null && i > 0) ? `${name}.parte${String(i + 1).padStart(3, '0')}` : name);
-        envio = this.storage.novoEnvio({ nome: nomeTg, tamanho: tam, ref, cifrar: chave, onProgress: (n) => { t.done = enviadoAntes + n; if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); } } });
+        envio = this.storage.novoEnvio({ nome: nomeTg, tamanho: tam, ref, cifrar: chave, onProgress: (n) => { progresso.set(i, n); atualizar(); } });
+        abertos.set(envio, i);
         noEnvio = 0;
       };
+      const finalizar = async (e) => {
+        const i = abertos.get(e);
+        try {
+          const caption = chave ? '🔒 Tele2Drive (encrypted file)' : `📁 ${p}${nPartes > 1 || (nPartes === null && i > 0) ? ` (part ${i + 1}${nPartes ? '/' + nPartes : ''})` : ''}`;
+          const r = await e.concluir(caption);
+          const x = ref ? { msgId: r.msgId, size: r.size, chat: ref, dono: true } : { msgId: r.msgId, size: r.size };
+          if (r.cx) x.cx = r.cx;
+          parts[i] = x;
+          progresso.set(i, r.size); atualizar();
+        } finally { abertos.delete(e); }
+      };
       const fechar = async () => {
-        const i = parts.length;
-        const caption = chave ? '🔒 Tele2Drive (encrypted file)' : `📁 ${p}${nPartes > 1 || (nPartes === null && i > 0) ? ` (part ${i + 1}${nPartes ? '/' + nPartes : ''})` : ''}`;
-        const r = await envio.concluir(caption);
-        enviadoAntes += r.size;
-        const x = ref ? { msgId: r.msgId, size: r.size, chat: ref, dono: true } : { msgId: r.msgId, size: r.size };
-        if (r.cx) x.cx = r.cx;
-        parts.push(x);
+        if (finalizando) await finalizando; // only one finalization in the background
+        const e = envio;
         envio = null;
+        finalizando = finalizar(e).catch((err) => {
+          // Stop streaming the next segment right away instead of uploading it for nothing.
+          erroFundo = erroFundo || err;
+          if (envio) envio.cancelar();
+          throw err;
+        });
+        finalizando.catch(() => {});
       };
       let fim = false;
       const abort = () => { fim = true; if (envio) envio.cancelar(); };
@@ -278,6 +304,7 @@ class DriveServer {
       if (req.aborted) abort();
       for await (let chunk of req) {
         while (chunk.length) {
+          if (erroFundo) throw erroFundo;
           if (fim || req.aborted) throw new Error('Upload cancelled');
           if (!envio) abrir();
           const take = Math.min(chunk.length, PART_SIZE - noEnvio);
@@ -289,18 +316,23 @@ class DriveServer {
       }
       if (fim || req.aborted) throw new Error('Upload cancelled');
       if (envio && noEnvio > 0) await fechar();
+      if (finalizando) await finalizando;
       if (fim || req.aborted) throw new Error('Upload cancelled');
       const recebido = parts.reduce((a, x) => a + x.size, 0);
+      if (envio || parts.length !== nSeg || parts.some((x) => !x)) throw new Error('Upload segment missing');
       if (total !== null && recebido !== total) throw new Error(`Incomplete upload (${recebido} of ${total} bytes)`);
       // Publish only after every part has been finalized in Telegram. If indexing
       // fails (for example, the parent folder vanished), clean up the new parts.
       old = this.index.putFile(p, { size: recebido, parts });
     } catch (e) {
-      if (envio) envio.cancelar();
-      // desfaz o que já subiu
-      if (parts.length) this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {});
+      const motivo = erroFundo || e;
+      for (const x of abertos.keys()) x.cancelar();
+      // A segment being finalized may still land in Telegram: wait for it, then delete everything.
+      if (finalizando) await finalizando.catch(() => {});
+      const subidos = parts.filter(Boolean);
+      if (subidos.length) this.storage.deleteMessages(subidos.map((x) => x.msgId), ref).catch(() => {});
       this._untrack(t);
-      throw e;
+      throw motivo;
     }
     this._untrack(t);
 
