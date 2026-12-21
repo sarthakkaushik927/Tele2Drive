@@ -9,7 +9,7 @@
     "type": "git",
     "url": "https://github.com/sarthakkaushik927/Tele2Drive.git"
   },
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "build:node": "esbuild src/atualizacao.ts src/proxy.ts src/cifra.ts --platform=node --format=cjs --target=node24 --outdir=src",
@@ -30,10 +30,9 @@
   "build": {
     "appId": "com.dimzfrantic.tele2drive",
     "productName": "TeleDrive",
-    "copyright": "Modified by dimzfrantic - based on Xerife TeleDisco by Xerife Tech",
+    "copyright": "Copyright (c) 2026 Sarthak Kaushik",
     "files": [
       "LICENSE",
-      "LICENCA.txt",
       "main.js",
       "preload.js",
       "src/**",

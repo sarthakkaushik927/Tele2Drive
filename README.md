@@ -72,4 +72,4 @@ For local public packages, fetch the matching vendor binaries with `python build
 
 ## License and credits
 
-TeleDrive is maintained by [sarthakkaushik927](https://github.com/sarthakkaushik927). It continues [dimzfrantic/Tele2Drive](https://github.com/dimzfrantic/Tele2Drive), an English adaptation of [Xerife TeleDisco](https://github.com/XerifeTech-code/xerife-teledisco) by Xerife Tech. TeleDrive has no affiliation with Telegram. See [LICENSE](LICENSE) and the original Portuguese [LICENCA.txt](LICENCA.txt).
+TeleDrive is open source under the [MIT License](LICENSE), maintained by [sarthakkaushik927](https://github.com/sarthakkaushik927). It began from [Xerife TeleDisco](https://github.com/XerifeTech-code/xerife-teledisco) by Xerife Tech and its English version by dimzfrantic, and is now developed separately with its own features and releases. Relicensed under MIT with their permission (December 2026). TeleDrive has no affiliation with Telegram.

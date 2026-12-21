@@ -57,7 +57,7 @@ const checks = {
   'renderer reaches main only via window.api': !/require\(|ipcRenderer|nodeIntegration/.test(codigo),
   'preload channels typed': semTipo.length === 0 && canaisPreload.length > 30,
   'state pushes coalesced and paused when hidden': /requestAnimationFrame/.test(codigo) && /document\.hidden/.test(codigo) && /visibilitychange/.test(codigo),
-  'footer credit': /Original app created by Xerife Tech/.test(html),
+  'footer credit': /TeleDrive by sarthakkaushik927/.test(html),
 };
 let bad = 0;
 for (const [k, v] of Object.entries(checks)) { console.log((v ? 'ok   ' : 'FAIL ') + k); if (!v) bad++; }

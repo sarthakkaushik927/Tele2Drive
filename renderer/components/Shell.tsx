@@ -78,7 +78,7 @@ export const Footer = memo(function Footer() {
   const versao = useLoja((l) => l.estado?.versao);
   return (
     <footer className="rodape shrink-0">
-      <span>Maintained by sarthakkaushik927 · Original app created by Xerife Tech</span>
+      <span>TeleDrive by sarthakkaushik927</span>
       <span id="versaoApp">{versao ? 'v' + versao : ''}</span>
     </footer>
   );

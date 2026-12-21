@@ -95,7 +95,7 @@ Two ways to supply a key at runtime:
 - `app: 'xerife-teledisco'` inside the index JSON stays as-is: nothing reads it, and keeping it
   keeps the index format identical to upstream.
 - The XOR key in `src/chave-api.js` stays as-is (it obfuscates the embedded key file).
-- "Based on Xerife TeleDisco" credit stays in the footer, per LICENCA.txt.
+- Relicensed to MIT with permission from Xerife Tech and dimzfrantic (December 2026). The footer reads "TeleDrive by sarthakkaushik927"; the credit lives in `LICENSE` and the README.
 
 ## Publishing
 
@@ -117,8 +117,8 @@ Live repo: <https://github.com/dimzfrantic/Tele2Drive> (public). Releases use th
 `Tele2Drive-Public-Setup.exe` / `Tele2Drive-Public-Portable.exe`, so
 `releases/latest/download/<name>` always resolves to the newest version.
 
-Docs are English-only now: `README.md` is the Tele2Drive README, `LICENSE` is the English version
-of the terms, `LICENCA.txt` is the original Portuguese text (authoritative). The Portuguese
+Docs are English-only now: `README.md` is the Tele2Drive README and `LICENSE` is the MIT license
+(`LICENCA.txt`, the old Portuguese terms, was removed with the relicense). The Portuguese
 `LEIA-ME.md` and the upstream screenshots in `docs/imagens/` were removed — they showed the old
 Portuguese sidebar UI.
 

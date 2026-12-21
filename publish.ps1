@@ -145,9 +145,6 @@ if ($Release) {
 Turn Telegram into an unlimited drive on Windows: a drive letter in File Explorer, QR-code sign-in,
 folders that become private channels, sync and multiple PCs.
 
-This is an unofficial English fork of [Xerife TeleDisco](https://github.com/XerifeTech-code/xerife-teledisco)
-by Xerife Tech. All credit for the original program goes to Xerife Tech.
-
 **Downloads:**
 - **Tele2Drive-Public-Setup.exe** - installs with a shortcut, starts with Windows and installs WinFsp.
 - **Tele2Drive-Public-Portable.exe** - runs without installing; keeps data in ``Tele2Drive-dados`` next to the .exe.

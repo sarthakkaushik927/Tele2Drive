@@ -1,31 +1,31 @@
-Tele2Drive — license of use
-Copyright (c) 2026 dimzfrantic (English fork)
-Original program "Xerife TeleDisco" Copyright (c) 2026 Xerife Tech · youtube.com/@xerifetech
+MIT License
 
-This is an unofficial English fork of Xerife TeleDisco. It is distributed under the same terms as
-the original program, reproduced below in English. The original Portuguese text in LICENCA.txt is
-the authoritative version; if the two ever disagree, LICENCA.txt wins.
+Copyright (c) 2026 Sarthak Kaushik
 
-Tele2Drive is FREE.
+TeleDrive is based on Xerife TeleDisco by Xerife Tech and its English version by dimzfrantic,
+relicensed under the MIT License with their permission.
 
-You may:
-  • use it on as many computers as you like, at home or at work;
-  • share the installer or the portable version without modifying the files, as long as the credit
-    "Created by Xerife Tech" is kept;
-  • study the code and build your own copy for personal use, with your own Telegram app key
-    (my.telegram.org).
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-You may not:
-  • sell Tele2Drive, charge for it, or bundle it into paid packages;
-  • distribute modified versions as if they were the original.
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-This fork is published as source code with clear attribution to Xerife Tech, under a different name
-and a different identity, and it is not presented as the original program.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
-Tele2Drive is not affiliated with Telegram. Files stay in the user's own account, and the user is
-responsible for what is stored there and for following Telegram's terms. The program is provided
-"as is", without warranties of any kind: the authors are not liable for damage or data loss. Keep a
-copy of anything irreplaceable in more than one place.
+---
+
+TeleDrive is not affiliated with Telegram.
 
 Third-party components (each under its own license):
   • rclone — MIT (vendor/LICENSE-rclone.txt)

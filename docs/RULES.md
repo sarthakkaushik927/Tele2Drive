@@ -1,7 +1,7 @@
 # Project rules
 
 - Work within this repository. Other open-source checkouts are independent projects.
-- Retain the original `LICENSE`, `LICENCA.txt`, and source attribution.
+- TeleDrive is MIT-licensed. Keep the `LICENSE` file, its credit line and the third-party license notices.
 - Use Node 24, Corepack and the pinned pnpm version. Keep `pnpm-lock.yaml` synchronized and use `corepack pnpm install --frozen-lockfile` in CI.
 - Use React/TSX for renderer components, Tailwind utilities for new styling, and Oxlint for linting. Preserve the existing preload IPC contract.
 - Keep code clean and follow SOLID principles. Give modules focused responsibilities, reuse existing logic, and introduce abstractions where they simplify callers or isolate a dependency.

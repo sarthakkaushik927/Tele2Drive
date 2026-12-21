@@ -1,6 +1,6 @@
 # Architecture
 
-Tele2Drive is an Electron desktop client that exposes a private Telegram channel as a local filesystem. The independent project preserves the licenses and credits of Xerife TeleDisco and dimzfrantic/Tele2Drive.
+Tele2Drive is an Electron desktop client that exposes a private Telegram channel as a local filesystem. It is MIT-licensed; see `LICENSE` for the credit to Xerife TeleDisco and dimzfrantic/Tele2Drive.
 
 ```mermaid
 flowchart LR
