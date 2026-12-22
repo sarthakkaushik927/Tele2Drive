@@ -6,7 +6,7 @@ import sys
 import urllib.request
 import zipfile
 
-VERSION = 'v1.76.0'
+VERSION = 'v1.76.1'
 BASE = f'https://github.com/rclone/rclone/releases/download/{VERSION}'
 VENDOR = pathlib.Path(__file__).resolve().parent.parent / 'vendor'
 

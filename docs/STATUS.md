@@ -28,6 +28,12 @@
 
 ## Verification
 
+On 2026-12-22:
+
+- macOS FUSE regression tests cover missing kernel extensions for the current macOS release, compatible extensions, alternate FUSE installations, and actionable rclone startup errors. These checks are simulated on Windows. A real macOS mount remains pending.
+- Updated the rclone pin to 1.76.1, downloaded and checksum-verified the Windows binary, and passed the real WinFsp integration with local simulated Telegram storage. A 2051 MiB write used nine segments and matched the original SHA-256 (30.5 seconds with other tests running). This is a local integration result.
+- `corepack pnpm test:ci` passed with the updated FUSE and download behavior. Telegram download regression tests verify that existing Buffers are reused and non-Buffer byte arrays remain supported. The Electron UI test timed out waiting for the renderer to load, and the retry was stopped after displaying a blank test window.
+
 On 2026-12-19:
 
 - The standalone updater shipped in `v0.11.2-ci.8.1`. Hosted [CI](https://github.com/sarthakkaushik927/Tele2Drive/actions/runs/50478868124) and [release packaging](https://github.com/sarthakkaushik927/Tele2Drive/actions/runs/50478868126) passed, including silent NSIS replacement on a disposable Windows runner. The release contained one package per platform.

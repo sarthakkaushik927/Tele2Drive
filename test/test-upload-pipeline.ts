@@ -203,14 +203,18 @@ executar('upload pipeline', async () => {
     tg.downTimeoutMs = 100;
     let calls = 0, shaken = 0;
     const sender = { isReconnecting: false, _reconnect: async () => { shaken++; } };
+    const bytes = Buffer.from('ok');
     tg.client.getSender = (async () => sender) as unknown as typeof tg.client.getSender;
-    tg.client.invokeWithSender = (async () => (++calls === 1 ? new Promise(() => {}) : { bytes: Buffer.from('ok') })) as typeof tg.client.invokeWithSender;
+    tg.client.invokeWithSender = (async () => (++calls === 1 ? new Promise(() => {}) : { bytes })) as typeof tg.client.invokeWithSender;
     tg._message = async () => ({});
     tg._localizacao = () => ({ dcId: 2, loc: {} as Api.InputDocumentFileLocation });
     const buf = await tg._getChunk({ msgId: 1 }, 0, {});
     assert.equal(buf.toString(), 'ok');
+    assert.equal(buf, bytes, 'downloaded Buffers are reused without another memory copy');
     assert.equal(calls, 2);
     assert.equal(shaken, 1, 'stuck shared sender reconnected');
+    tg.client.invokeWithSender = (async () => ({ bytes: Uint8Array.from([1, 2, 3]) })) as typeof tg.client.invokeWithSender;
+    assert.deepEqual(await tg._getChunk({ msgId: 1 }, 0, {}), Buffer.from([1, 2, 3]));
     console.log('OK: stuck download chunk times out, reconnects and retries');
   }
 

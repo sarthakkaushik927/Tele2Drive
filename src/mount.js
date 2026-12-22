@@ -57,12 +57,30 @@ async function forceUnmount(target, { run = runCmd, platform = process.platform 
   return false;
 }
 
-/** Missing FUSE prerequisite on macOS/Linux, as a user-facing message, or null when present. */
+/** Missing or incompatible FUSE prerequisite on macOS/Linux, or null when no issue is detected. */
 // `which` is not installed on every distribution (minimal Fedora/Arch images), so the helper
 // binaries are looked up on PATH directly.
-async function fuseProblem({ platform = process.platform, exists = (p) => fs.promises.access(p).then(() => true, () => false), envPath = process.env.PATH || '' } = {}) {
+async function fuseProblem({ platform = process.platform, exists = (p) => fs.promises.access(p).then(() => true, () => false), envPath = process.env.PATH || '', libraryPath = process.env.CGOFUSE_LIBFUSE_PATH, run = runCmd } = {}) {
   if (platform === 'darwin') {
-    for (const p of ['/Library/Filesystems/macfuse.fs', '/usr/local/lib/libfuse.2.dylib', '/usr/local/lib/libfuse-t.dylib']) if (await exists(p)) return null;
+    const bundle = '/Library/Filesystems/macfuse.fs';
+    if (await exists(bundle)) {
+      // macFUSE ships a kernel extension per macOS major version. Check the installed
+      // bundle rather than hard-coding a macFUSE release for each OS version.
+      // https://github.com/macfuse/macfuse/wiki/Getting-Started
+      // Leave alternate FUSE-T or custom library installations to rclone to resolve.
+      if (!libraryPath && !(await exists('/usr/local/lib/libfuse-t.dylib'))) {
+        const version = await run('/usr/bin/sw_vers', ['-productVersion'], 3000);
+        const match = /^(\d+)(?:\.(\d+))?(?:\.\d+)*$/.exec(version.out.trim());
+        if (version.ok && match && (match[1] !== '10' || match[2])) {
+          const release = match[1] === '10' ? `10.${match[2]}` : match[1];
+          if (!(await exists(`${bundle}/Contents/Extensions/${release}/macfuse.kext`))) {
+            return `macFUSE's kernel extension for macOS ${version.out.trim()} is missing. Install or update macFUSE at https://macfuse.io, authorize its kernel extension, and restart your Mac before mounting again.`;
+          }
+        }
+      }
+      return null;
+    }
+    for (const p of ['/usr/local/lib/libfuse.2.dylib', '/usr/local/lib/libfuse-t.dylib']) if (await exists(p)) return null;
     return 'macFUSE is not installed. Install it from https://macfuse.github.io, allow its system extension, then mount again.';
   }
   if (platform === 'linux') {
@@ -71,6 +89,14 @@ async function fuseProblem({ platform = process.platform, exists = (p) => fs.pro
     return 'FUSE is not installed. Install the fuse3 package (for example: sudo apt install fuse3), then mount again.';
   }
   return null;
+}
+
+function rcloneMountError(lastErr, platform = process.platform) {
+  const message = 'rclone could not mount: ' + lastErr;
+  if (platform === 'darwin' && /failed to mount FUSE fs|mount stopped before calling Init|unsupported macOS version|cannot find FUSE/i.test(lastErr)) {
+    return message + '\nCheck that your FUSE driver supports your macOS version. If you use macFUSE, install a compatible version from https://macfuse.io and authorize its kernel extension.';
+  }
+  return message;
 }
 
 /** Runs a short helper command and always settles, killing it after `ms`. */
@@ -355,7 +381,7 @@ class Mounter {
     proc.on('error', (err) => { exited = true; lastErr = err.message; });
     proc.on('exit', (code) => { exited = true; this.log('rclone exited with code', code); if (this.proc === proc) { this.proc = null; this.mode = null; this.letter = null; if (this.onUnexpectedExit) this.onUnexpectedExit(code); } });
     for (let i = 0; i < 60; i++) {
-      if (exited) throw new Error('rclone could not mount: ' + lastErr);
+      if (exited) throw new Error(rcloneMountError(lastErr));
       const mounted = isWindows ? await driveExists(letter) : await fs.promises.stat(target).then((s) => s.dev !== device, () => false);
       if (mounted) { this.mode = 'rclone'; this.letter = letter; this.cifrado = !!cifrado; return { mode: 'rclone', letter }; }
       await sleep(500);
@@ -422,4 +448,4 @@ class Mounter {
   }
 }
 
-module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, mountPath, cacheRemoteName, normalizeVolumeLabel, killTree, killTreeSync, killStaleRclone, runCmd, descendants, fuseUnmountCommands, forceUnmount, fuseProblem };
+module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, mountPath, cacheRemoteName, normalizeVolumeLabel, killTree, killTreeSync, killStaleRclone, runCmd, descendants, fuseUnmountCommands, forceUnmount, fuseProblem, rcloneMountError };

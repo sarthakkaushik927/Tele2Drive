@@ -7,6 +7,9 @@
 - Switch between light, dark and system appearance from the top bar. Each theme uses a simple three-color palette.
 - Open the dedicated Updates screen to see the installed build, download progress, verification results and release notes. Updates are also available before Telegram sign-in.
 - App and release links point to the standalone TeleDrive repository and website.
+- macOS detects missing or incompatible macFUSE kernel extensions before mounting and provides update instructions when FUSE fails.
+- Updated the bundled rclone to 1.76.1.
+- Reduced memory copying during Telegram downloads.
 
 ### Updating your build
 

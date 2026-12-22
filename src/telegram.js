@@ -642,7 +642,8 @@ class TelegramStorage {
             cdnSupported: false,
           }), sender);
         })(), this.downTimeoutMs);
-        return Buffer.from(r.bytes);
+        // GramJS returns a Buffer. Reuse it instead of copying every downloaded MiB.
+        return Buffer.isBuffer(r.bytes) ? r.bytes : Buffer.from(r.bytes);
       } catch (e) {
         const m = e.errorMessage || '';
         if (e.code === 'ENOENT') throw e;

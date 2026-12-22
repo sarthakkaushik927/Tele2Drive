@@ -11,7 +11,7 @@ TeleDrive is a Telegram drive for Windows 10 and 11. Mount a drive letter in Fil
 | Platform | Latest package | Requirements |
 | --- | --- | --- |
 | Windows 10/11 x64 | [Download the Windows installer](../../releases/latest/download/Tele2Drive-Public-Setup.exe) | WinFsp ships with setup and may require administrator approval. The Windows fallback without WinFsp is limited to 50 MB per file. |
-| macOS Intel and Apple silicon (experimental) | [Download the macOS DMG](../../releases/latest/download/Tele2Drive-Public-macOS.dmg) | [macFUSE](https://macfuse.github.io) and its required system authorization. Current releases lack Developer ID signing and notarization, so Gatekeeper may block them. |
+| macOS Intel and Apple silicon (experimental) | [Download the macOS DMG](../../releases/latest/download/Tele2Drive-Public-macOS.dmg) | [macFUSE](https://macfuse.io) compatible with your macOS version, with its kernel extension installed and authorized. Current releases lack Developer ID signing and notarization, so Gatekeeper may block them. |
 | Linux x64 (experimental) | [Download the Linux AppImage](../../releases/latest/download/Tele2Drive-Public-Linux.AppImage) | FUSE 3 for the drive mount, plus the AppImage runtime's FUSE support. On Ubuntu this typically means `fuse3` and `libfuse2` (22.04) or `libfuse2t64` (24.04). Make the AppImage executable and run it as your user. |
 
 Windows WinFsp tests exercised mounted reads, writes, immediate rename, unmount, and a 2051 MiB copy reconstructed byte-for-byte using simulated Telegram storage. The macOS and Linux packages build in CI, and real-device FUSE mount and Telegram transfer verification remains pending. See [development status](docs/STATUS.md) for the test record.

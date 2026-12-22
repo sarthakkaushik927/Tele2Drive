@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
 import cp from 'node:child_process';
-import { fuseUnmountCommands, forceUnmount, fuseProblem, descendants } from '../src/mount.js';
+import { fuseUnmountCommands, forceUnmount, fuseProblem, rcloneMountError, descendants } from '../src/mount.js';
 
 executar('FUSE', async () => {
   // 1. Command order per platform: gentle first, lazy/forced detach as fallback.
@@ -34,13 +34,37 @@ executar('FUSE', async () => {
   {
     const none = async () => false;
     assert.match(await fuseProblem({ platform: 'darwin', exists: none }) || '', /macFUSE is not installed.*system extension/);
-    assert.equal(await fuseProblem({ platform: 'darwin', exists: async (p) => p === '/Library/Filesystems/macfuse.fs' }), null);
+    const bundle = '/Library/Filesystems/macfuse.fs';
+    const macOS = (version: string) => async (cmd: string, args: string[]) => {
+      assert.equal(cmd, '/usr/bin/sw_vers');
+      assert.deepEqual(args, ['-productVersion']);
+      return { ok: true, out: version + '\n', timedOut: false };
+    };
+    const installed = (release: string) => async (p: string) => p === bundle || p === `${bundle}/Contents/Extensions/${release}/macfuse.kext`;
+    const options = { platform: 'darwin' as const, libraryPath: '' };
+    assert.equal(await fuseProblem({ ...options, exists: installed('26'), run: macOS('26.2') }), null);
+    assert.match(await fuseProblem({ ...options, exists: installed('15'), run: macOS('26.2') }) || '', /kernel extension for macOS 26\.2 is missing.*macfuse\.io/);
+    assert.equal(await fuseProblem({ ...options, exists: installed('27'), run: macOS('27.1') }), null, 'new macOS releases do not need a hard-coded mapping');
+    assert.equal(await fuseProblem({ ...options, exists: installed('10.15'), run: macOS('10.15.7') }), null);
+    assert.equal(await fuseProblem({ ...options, exists: installed('15'), run: async () => ({ ok: false, out: '', timedOut: true }) }), null, 'unknown macOS version defers to rclone');
+    assert.equal(await fuseProblem({ ...options, exists: async (p) => p === bundle || p.endsWith('libfuse-t.dylib'), run: macOS('26.2') }), null, 'dual FUSE installations defer to rclone');
+    assert.equal(await fuseProblem({ ...options, libraryPath: '/custom/libfuse.dylib', exists: installed('15'), run: macOS('26.2') }), null, 'custom FUSE installation');
     assert.equal(await fuseProblem({ platform: 'darwin', exists: async (p) => p.endsWith('libfuse-t.dylib') }), null, 'FUSE-T accepted');
     assert.match(await fuseProblem({ platform: 'linux', exists: none, envPath: '/usr/bin:/bin' }) || '', /fuse3/);
     assert.equal(await fuseProblem({ platform: 'linux', exists: async (p) => p === '/opt/x/fusermount3', envPath: '/opt/x' }), null, 'found on PATH');
     assert.equal(await fuseProblem({ platform: 'linux', exists: async (p) => p === '/bin/fusermount', envPath: '' }), null, 'fallback dirs without PATH');
     assert.equal(await fuseProblem({ platform: 'win32', exists: none }), null);
     console.log('OK fuseProblem messages');
+  }
+
+  // rclone's generic startup failure from an incompatible macFUSE install remains
+  // visible alongside macOS-specific instructions, including when no preflight was possible.
+  {
+    const failure = 'Fatal error: failed to mount FUSE fs: mount stopped before calling Init: mount failed';
+    assert.match(rcloneMountError(failure, 'darwin'), /mount stopped before calling Init.*\n.*macfuse\.io/);
+    assert.equal(rcloneMountError(failure, 'linux'), `rclone could not mount: ${failure}`);
+    assert.equal(rcloneMountError('unknown flag', 'darwin'), 'rclone could not mount: unknown flag');
+    console.log('OK macOS FUSE mount error guidance');
   }
 
   // 4. Stale-mount recovery, with mount.js loaded as on Linux.
