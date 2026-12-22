@@ -1,6 +1,6 @@
 # CI and release pipeline
 
-The packaging and publication workflow is `.github/workflows/release.yml`. `.github/workflows/ci.yml` independently runs lint/typecheck, test shards on Windows/macOS/Linux and Electron UI probes on Windows/Linux.
+The packaging and publication workflow is `.github/workflows/release.yml`. It runs on pushes to `main` and pull requests targeting `main`, including all platform tests and applicable Electron UI probes. `.github/workflows/ci.yml` provides test-only runs for pull requests targeting other branches and manual dispatch.
 
 ```mermaid
 flowchart TD

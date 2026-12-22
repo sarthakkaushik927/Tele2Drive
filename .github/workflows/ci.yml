@@ -1,9 +1,9 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    # release.yml already runs these tests and builds for pull requests targeting main.
+    branches-ignore: [main]
   workflow_dispatch:
 
 permissions:
