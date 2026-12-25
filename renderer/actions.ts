@@ -1,10 +1,29 @@
 // Actions shared by several components (and exported from the bundle for the UI probes).
 import { api } from './api';
-import { aplicarEstado, chamar, mudar, mudarUi, pedirQrDeNovo, recarregarEstado, recarregarOpcoes, toast } from './store';
-import type { Estado } from './api';
+import { aplicarEstado, chamar, ler, mudar, mudarUi, pedirQrDeNovo, recarregarEstado, recarregarOpcoes, toast } from './store';
+import type { Conexoes, Estado } from './api';
 
 /** Renders an engine state right away (synchronously). */
 export function render(s: Estado) { aplicarEstado(s, true); }
+
+/** Shows a connection list returned by an action without waiting for the next engine push. */
+export function aplicarConexoes(r: Conexoes | true | null) {
+  const s = ler().estado;
+  if (!s || !r || r === true || !Array.isArray(r.lista)) return;
+  mudar({ estado: { ...s, conexoes: { ativa: r.ativa, lista: r.lista } } });
+}
+
+/** Opens the connection step from the login screen. A waiting QR code belongs to the old route. */
+export function trocarConexao() {
+  if (ler().estado?.status === 'aguardando-qr') void api.qrCancelar();
+  mudarUi({ escolhendoConexao: true });
+}
+/** Leaves the connection step: the login continues (and asks for a fresh QR code). */
+export async function sairDaConexao() {
+  pedirQrDeNovo();
+  mudar({ escolhendoConexao: false });
+  await recarregarEstado();
+}
 
 /**
  * Saves a Telegram app key. On first setup the key is validated with Telegram before saving, so a

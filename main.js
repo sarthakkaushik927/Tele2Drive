@@ -35,7 +35,7 @@ const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'w
 //  - se o DPAPI não estiver disponível, cifra com uma chave local (AES-256-GCM) em vez de texto puro;
 //  - se a decifragem falhar uma vez, o valor original é mantido no arquivo (o login não se perde);
 //  - cópia de segurança (config.json.bak) usada se o config.json corromper (ex.: queda de energia).
-const SECRET_KEYS = ['apiHash', 'session', 'chaveCifra', 'proxySecret']; // proxySecret: MTProto secret / SOCKS5 password
+const SECRET_KEYS = ['apiHash', 'session', 'chaveCifra', 'proxySecret', 'conexoesSalvas']; // proxySecret: MTProto secret / SOCKS5 password; conexoesSalvas: saved proxies (JSON, with theirs)
 const naoLidos = {}; // segredos que não consegui decifrar: preservados como estavam
 // Registro em arquivo (dados\registro.log) — ajuda a entender problemas sem precisar de console.
 const arqRegistro = path.join(dataDir, 'registro.log');
@@ -341,7 +341,7 @@ function traduz(e) {
     PHONE_CODE_INVALID: 'Wrong code.',
     PHONE_CODE_EXPIRED: 'The code expired. Request another one.',
     PASSWORD_HASH_INVALID: 'Wrong two-step verification password.',
-    API_ID_INVALID: 'This Telegram app key is not valid. Check the api_id and api_hash in Options.',
+    API_ID_INVALID: 'This Telegram app key is not valid. Check the api_id and api_hash in Settings > Account & key.',
     FLOOD_WAIT: 'Too many attempts. Wait a few minutes.',
     PHONE_NUMBER_BANNED: 'This number is banned by Telegram.',
   };
@@ -385,6 +385,24 @@ ipcMain.handle('salvarProxy', wrap((cfg) => engine.setProxy(cfg)));
 ipcMain.handle('testarProxy', wrap((cfg) => engine.testarProxy(cfg)));
 // Only echoes back what the user pasted, to fill the form.
 ipcMain.handle('lerLinkProxy', wrap((link) => parseProxyLink(link)));
+// Saved connections. Like 'proxy' above, answers never contain a secret or a password.
+ipcMain.handle('conexoes', wrap(() => engine.conexoes()));
+ipcMain.handle('adicionarConexoes', wrap((entrada) => engine.adicionarConexoes(entrada)));
+ipcMain.handle('removerConexao', wrap((id) => engine.removerConexao(id)));
+ipcMain.handle('testarConexoes', wrap((ids) => engine.testarConexoes(ids)));
+ipcMain.handle('usarConexao', wrap((id) => engine.usarConexao(id)));
+ipcMain.handle('usoCache', wrap(() => engine.usoCache()));
+ipcMain.handle('limparCaches', wrap(async (o) => {
+  const pedido = { upload: !!(o && o.upload), previas: !!(o && o.previas), temporarios: !!(o && o.temporarios), atualizacoes: !!(o && o.atualizacoes) };
+  // A running update check or download owns the updates folder: "Clear all" skips it.
+  const atualizacaoEmUso = pedido.atualizacoes && !!updateTask;
+  if (atualizacaoEmUso) {
+    if (!pedido.upload && !pedido.previas && !pedido.temporarios) throw new Error('An update is being downloaded or installed. Try again when it finishes.');
+    pedido.atualizacoes = false;
+  }
+  if (pedido.atualizacoes) readyUpdate = undefined;
+  return { ...(await engine.limparCaches(pedido)), atualizacaoEmUso };
+}));
 ipcMain.handle('salvarChaveApi', wrap((id, hash) => engine.setApiKey(id, hash)));
 ipcMain.handle('limparChaveApi', wrap(() => engine.clearApiKey()));
 const LOGIN_ITEM = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] };
@@ -398,6 +416,7 @@ ipcMain.handle('opcoes', wrap(() => ({
   cachePreviasMB: engine._limitePrevias(),
   pastaCache: engine._pastaCache(),
   pastaCachePadrao: !config.pastaCache,
+  apagarAposEnvio: config.apagarAposEnvio !== false,
   portable: !!portableDir,
 })));
 ipcMain.handle('salvarOpcoes', wrap(async (o) => {
@@ -409,7 +428,7 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   // 'miniaturas' (removed thumbnail pre-generator, #13) is ignored if an old renderer sends it.
   if ('autoStart' in o && process.platform !== 'linux') app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
   saveConfig(config);
-  const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
+  const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache, apagarAposEnvio: o.apagarAposEnvio });
   if (remontar || (labelChanged && engine.mounter.mode === 'rclone' && process.platform !== 'linux')) {
     const ocupado = engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando');
     if (ocupado) return { remontar: 'depois' };
@@ -568,29 +587,52 @@ async function instalarAtualizacao({ asset, dir, file, build }) {
 
 async function concluirAtualizacao(existing) {
   if (VARIANTE !== 'public' || !ciBuild || (process.platform === 'darwin' && /\/Volumes\/|\/AppTranslocation\//.test(app.getAppPath()))) return;
-  void limparAtualizacao().catch((error) => registrar('Update cleanup: ' + error.message));
+  void limparAtualizacao().then(oferecerLixeiraMac).catch((error) => registrar('Update cleanup: ' + error.message));
   await atualizacao.mostrarNotas(ciBuild, path.join(dataDir, 'last-build'), path.join(__dirname, 'RELEASE_NOTES.md'), existing,
     (detail) => dialog.showMessageBox(win, { title: 'What’s New', message: `What’s New in TeleDrive ${ciBuild}`, detail, buttons: ['Close'] }));
 }
 
 async function limparAtualizacao() {
-  const pending = config.updatePending;
-  if (pending && isUpdateBuild(pending.build)) {
-    const dir = path.join(updateRoot, pending.build);
-    if (pending.build === ciBuild && (!pending.appImage || pending.appImage === process.env.APPIMAGE)) {
-      if (pending.appImage) await fs.promises.rm(pending.appImage + '.previous-' + pending.build, { force: true });
-      // NSIS can still have the installer open when it starts the replacement app. original-fs: the
-      // recovery copy holds resources\app.asar, which Electron's fs would open as an archive.
-      await require('original-fs').promises.rm(dir, { force: true, recursive: true, maxRetries: 10, retryDelay: 500 });
-      delete config.updatePending;
-      saveConfig(config);
-    } else if (atualizacao.comparar(ciBuild, pending.build) < 0) {
-      const recovery = pending.appImage ? pending.appImage + '.previous-' + pending.build : dir;
-      await dialog.showMessageBox(win, {
-        title: 'Update incomplete',
-        message: 'TeleDrive is still running the previous build.',
-        detail: `Check for updates to retry. If replacement failed, look for the installer and recovery copy at ${recovery}.`,
-      });
-    }
+  const pending = isUpdateBuild(config.updatePending?.build) ? config.updatePending : undefined;
+  const incompleta = pending && atualizacao.comparar(ciBuild, pending.build) < 0;
+  if (config.updatePending && !incompleta) {
+    delete config.updatePending;
+    saveConfig(config);
+  }
+  // Also covers builds installed by hand, which never set updatePending.
+  const { removidos, falhas } = await atualizacao.limparAtualizacoes({
+    root: updateRoot,
+    atual: ciBuild,
+    pendente: incompleta ? pending.build : undefined,
+    appImages: [process.env.APPIMAGE, pending?.appImage].filter((file) => typeof file === 'string' && path.isAbsolute(file)),
+  });
+  if (removidos.length) registrar(`Update cleanup: removed ${removidos.length} old item(s).`);
+  for (const falha of falhas) registrar('Update cleanup: ' + falha);
+  if (incompleta) {
+    const recovery = pending.appImage ? pending.appImage + '.previous-' + pending.build : path.join(updateRoot, pending.build);
+    await dialog.showMessageBox(win, {
+      title: 'Update incomplete',
+      message: 'TeleDrive is still running the previous build.',
+      detail: `Check for updates to retry. If replacement failed, look for the installer and recovery copy at ${recovery}.`,
+    });
+  }
+}
+
+// Finder keeps the app's old name beside the new one. Asks once; "Keep" is remembered.
+async function oferecerLixeiraMac() {
+  if (process.platform !== 'darwin' || config.manterAppAntigo) return;
+  const antigo = await atualizacao.appAntigoMac(process.execPath);
+  if (!antigo) return;
+  const { response } = await dialog.showMessageBox(win, {
+    title: 'Old copy found',
+    message: 'Move the old “Tele2Drive Public” app to the Trash?',
+    detail: `The app is now called TeleDrive Public. The old copy is still at ${antigo}. Your sign-in, settings and files are kept.`,
+    buttons: ['Move to Trash', 'Keep'], defaultId: 0, cancelId: 1,
+  });
+  if (response === 0) {
+    await shell.trashItem(antigo);
+  } else {
+    config.manterAppAntigo = true;
+    saveConfig(config);
   }
 }

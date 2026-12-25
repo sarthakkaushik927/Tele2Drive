@@ -2,6 +2,11 @@
 
 ## Implemented
 
+- Connection chooser: saved direct and proxy connections (encrypted `conexoesSalvas`), tested side by side without an app key, first-run step before sign-in, Settings > Connection.
+- Thousands of small files: grouped publishing (`src/album.ts`), background grouped deletions (`src/exclusoes.ts`), constant-time index totals and message use counts, 24 rclone transfers with three large uploads at a time, eight upload connections with 16 parts in flight.
+- Uploaded copies leave the rclone cache after 30 s by default (`apagarAposEnvio`). Settings > Storage & cache measures and clears every cache and keeps files waiting to upload.
+- Download routes (`src/rotas.ts`, `src/baixador.ts`): regular and media-only addresses timed with real chunks, fastest used, others timed again every two minutes.
+- Setup removes old copies in other folders or under the old name, and each start removes leftover update packages. See [CI and releases](CI.md).
 - Independent public repository under `sarthakkaushik927/Tele2Drive`, with fresh Git history and preserved license attribution.
 - Electron 45.8.2, pnpm 12.30.1, TypeScript 7.1.2, React 19.3.1, Oxlint 1.98.0 and Tailwind CSS 4.3.5. Dependency build scripts are explicitly allowed or denied in `pnpm-workspace.yaml`.
 - Renderer fully in typed React components (`renderer/components/*.tsx`, `store.ts`, `api.ts`); `controller.js` removed. State pushes are coalesced per frame and ignored while the window is hidden. `tsc` runs in `test:ci`.
@@ -27,6 +32,13 @@
 - TeleDrive is the display and installer name. The repository slug, download asset filenames and profile name remain compatible with standalone Tele2Drive 0.11.2.
 
 ## Verification
+
+On 2026-12-25:
+
+- Benchmark with a real rclone/WinFsp mount and 30,000 files already in the index; Telegram simulated with fixed delays. Before: 120 files of 4 KiB uploaded in 27.2 s with 120 publish calls, copies still in the cache after 45 s, deleted in 20.4 s with 120 calls. After: the same 120 files uploaded in 8.6 s with 13 publish calls and the copies were gone 31 s later; 500 files uploaded in 24.2 s with 51 calls and were deleted in 0.8 s with 5 calls. Real Telegram limits will change these times.
+- The real app, with a temporary profile and no login, tested the direct connection against live Telegram (167 ms), reported two dead proxies as failed, and stored them encrypted. A working proxy was not available to test.
+- Live probe without login: regular, static and media-only addresses accept the same auth key and answer requests. Download speed over them with a signed-in account is not verified.
+- `test/test-installer.ts` passed with real NSIS installers around a dummy app. The elevated all-users path was not run.
 
 On 2026-12-22:
 

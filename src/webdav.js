@@ -5,11 +5,13 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { norm, parentOf, baseOf, tagParte: tagMsg } = require('./index-store');
+const { norm, parentOf, baseOf } = require('./index-store');
 
 // Telegram retains partially uploaded chunks for a limited time. Finalize smaller
 // documents so a slow connection doesn't have to keep an entire 2 GB upload alive.
 const PART_SIZE = 256 * 1024 * 1024;
+const ENVIO_GRANDE = 10 * 1024 * 1024; // from here on (or with unknown size) a file waits for a slot
+const GRANDES_JUNTOS = 3;
 const FAKE_TOTAL = 1024 ** 5; // 1 PB: o Windows mostra a unidade como "infinita"
 
 const esc = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
@@ -32,8 +34,13 @@ class DriveServer {
    * @param {(...args: unknown[]) => void} [o.log]
    * @param {() => void} [o.onActivity]
    * @param {object} [o.ganchos]
+   * @param {import('./exclusoes').FilaExclusao} [o.exclusoes]  background deletions; without it they run right away
    */
-  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos }) {
+  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, exclusoes }) {
+    this.exclusoes = exclusoes || null;
+    this._carencias = new Map(); // timer -> replaced parts waiting out carenciaApagar
+    this._grandes = 0;           // large uploads running
+    this._esperaGrandes = [];
     this.index = index;
     this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar (pastas = canais)
     this.storage = storage;
@@ -58,6 +65,9 @@ class DriveServer {
   }
 
   close() {
+    // Replaced versions still in their grace period would otherwise stay on Telegram forever.
+    if (this.exclusoes) for (const [t, parts] of this._carencias) { clearTimeout(t); this.exclusoes.adicionar(this._semUso(parts)); }
+    this._carencias.clear();
     return new Promise((r) => {
       if (!this.server) return r();
       this.server.close(() => r());
@@ -189,7 +199,7 @@ class DriveServer {
       }
     }
     if ((node.parts || []).some((x) => x.cx) && this.ganchos.podeAbrirCifrado && !this.ganchos.podeAbrirCifrado()) {
-      this.log('Encrypted file without the password on this PC:', node.path, '(enter the password in Options > Encryption)');
+      this.log('Encrypted file without the password on this PC:', node.path, '(enter the password in Settings > Encryption)');
       res.writeHead(403); return res.end('Encrypted file: the encryption password is missing on this PC');
     }
     const ext = path.extname(node.path).toLowerCase();
@@ -260,6 +270,10 @@ class DriveServer {
     const nPartes = total !== null ? Math.max(1, Math.ceil(total / PART_SIZE)) : null;
     const chave = this.ganchos.chaveCifra ? this.ganchos.chaveCifra() : null;
     const parts = [];          // finalized segments, by segment number
+    // Telegram drops the parts of a file that takes too long, so large files go a few at a time.
+    // Small ones never wait: they are what makes a copy of many files slow.
+    const grande = total === null || total > ENVIO_GRANDE;
+    if (grande) await this._vagaGrande();
     const t = this._track('enviando', name, total || 0);
     let ref = null, envio = null, noEnvio = 0, nSeg = 0;
     // Segment N is finalized (wait for its last parts + messages.sendMedia, which makes Telegram
@@ -342,10 +356,11 @@ class DriveServer {
       if (finalizando) await finalizando.catch(() => {});
       const subidos = parts.filter(Boolean);
       if (subidos.length) this.storage.deleteMessages(subidos.map((x) => x.msgId), ref).catch(() => {});
-      this._untrack(t);
       throw motivo;
+    } finally {
+      if (grande) this._liberarGrande();
+      this._untrack(t);
     }
-    this._untrack(t);
 
     // grava no índice e apaga a versão antiga (se ninguém mais usa)
     const size = parts.reduce((a, x) => a + x.size, 0);
@@ -362,13 +377,16 @@ class DriveServer {
    */
   async _deleteOrphans(parts, carencia) {
     if (!parts || !parts.length) return;
-    if (carencia) { const t = setTimeout(() => this._deleteOrphans(parts).catch(() => {}), carencia); if (t.unref) t.unref(); return; }
-    const used = this.index.usedTags();
-    // apaga só mensagens dos canais do TeleDisco (principal e pastas); conversas importadas nunca são apagadas
+    if (carencia) {
+      const t = setTimeout(() => { this._carencias.delete(t); this._deleteOrphans(parts).catch(() => {}); }, carencia);
+      if (t.unref) t.unref();
+      this._carencias.set(t, parts);
+      return;
+    }
+    const livres = this._semUso(parts);
+    if (this.exclusoes) return this.exclusoes.adicionar(livres);
     const grupos = new Map();
-    for (const x of parts) {
-      if (x.chat && !x.dono) continue;
-      if (used.has(tagMsg(x))) continue;
+    for (const x of livres) {
       const k = x.chat ? JSON.stringify(x.chat) : '';
       if (!grupos.has(k)) grupos.set(k, new Set());
       grupos.get(k).add(x.msgId);
@@ -376,6 +394,18 @@ class DriveServer {
     for (const [k, ids] of grupos) {
       try { await this.storage.deleteMessages([...ids], k ? JSON.parse(k) : null); } catch (e) { this.log('Could not delete old messages', e.message); }
     }
+  }
+
+  /** Só mensagens dos canais do TeleDisco (principal e pastas) que nenhum arquivo usa; conversas importadas nunca são apagadas. */
+  _semUso(parts) { return parts.filter((x) => !(x.chat && !x.dono) && !this.index.emUso(x)); }
+
+  async _vagaGrande() {
+    if (this._grandes < GRANDES_JUNTOS) { this._grandes++; return; }
+    await new Promise((r) => this._esperaGrandes.push(r)); // the slot is handed over, not released
+  }
+  _liberarGrande() {
+    const proximo = this._esperaGrandes.shift();
+    if (proximo) proximo(); else this._grandes--;
   }
 
   async _delete(req, res, p) {

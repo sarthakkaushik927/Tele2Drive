@@ -27,6 +27,14 @@ Update `RELEASE_NOTES.md` with the user-facing changes and migration instruction
 
 Public builds check the standalone project. In the **Updates** screen, **Check for updates** downloads and verifies the package before enabling **Install Update**. Windows launches assisted NSIS setup after keeping a recovery copy. Linux atomically replaces a writable AppImage and keeps the old image until the replacement launches. macOS uses an unsigned, unnotarized DMG and a manual Finder replacement with a user-kept backup. See the [README update steps](../README.md#update-tele2drive).
 
+Old copies are removed as follows. User data in `%APPDATA%` and the separate personal build are never touched.
+
+- **Windows Setup** ([build/installer.nsh](../build/installer.nsh)) closes the app and its rclone child in the old folder, then removes the registered copy, unregistered copies under the current or old (`Tele2Drive Public`) name in the known folders, dead shortcuts and the installer cached in `%LOCALAPPDATA%\tele2drive-updater`. A folder counts as ours only when it holds this product's executable or uninstaller, and only packaged files are deleted from leftovers. When installing for one user over an all-users copy, the wizard asks first because Windows needs administrator permission; a silent setup leaves that copy in place.
+- **On each start of a CI build**, the app deletes packages and recovery copies in `updates/<build>` and Linux `.previous-<build>` files whose target build is the running one or older, including after a manual install. While an update is still pending, its package and recovery copy are kept.
+- **macOS** offers once to move a `Tele2Drive Public.app` beside the running app to the Trash, after checking its bundle ID.
+
+`corepack pnpm exec tsx test/test-installer.ts` checks the Windows part with real NSIS installers built around a dummy app that has its own app ID. It takes about two minutes, briefly shows a setup window, and cleans up after itself. It is not part of `test:ci`, and it does not cover elevation: test the all-users path by hand on a disposable machine.
+
 The inspected Tele2Drive Public 0.11.1 EXE checks the parent repository, `dimzfrantic/Tele2Drive`. Install a package from the standalone Tele2Drive repository once to switch its release checks.
 
 TeleDrive keeps the standalone `sarthakkaushik927/Tele2Drive` URL and the three existing release asset filenames for installed 0.11.2 builds. The Electron package name and platform app IDs stay stable to preserve profiles and installer upgrades.

@@ -29,6 +29,23 @@ export interface ProxyInfo { type: TipoProxy; host?: string; port?: number | str
 /** Proxy settings to test or save. An empty password/secret with an unchanged type keeps the stored one. */
 export interface ProxyCfg { type: TipoProxy; host?: string; port?: number | string; username?: string; password?: string; secret?: string }
 
+/** One selectable route to Telegram. 'direta' is always first; secrets never reach the renderer. */
+export interface TesteConexao { estado: 'testando' | 'ok' | 'falhou'; ms?: number; erro?: string; em: number }
+export interface ConexaoInfo {
+  id: string; type: TipoProxy; host?: string; port?: number | string; username?: string;
+  temSegredo?: boolean; descricao: string; ativa: boolean; teste: TesteConexao | null;
+}
+export interface Conexoes { ativa: string; escolhida: boolean; lista: ConexaoInfo[] }
+export interface ConexoesAdicionadas extends Conexoes { adicionadas: number; ignoradas: { linha: string; erro: string }[] }
+
+export interface UsoCategoria { bytes: number; arquivos: number }
+export interface UsoCache {
+  upload: UsoCategoria & { pendentes: number; pendentesBytes: number };
+  previas: UsoCategoria; temporarios: UsoCategoria; atualizacoes: UsoCategoria; total: number;
+}
+export type CategoriaCache = 'upload' | 'previas' | 'temporarios' | 'atualizacoes';
+export interface CacheLimpo { liberados: number; pendentes: number; uso: UsoCache; atualizacaoEmUso?: boolean }
+
 export interface Estado {
   status: string;
   semRede?: boolean;
@@ -54,6 +71,9 @@ export interface Estado {
   previas: PreviasInfo | null;
   /** Safe description of the Telegram connection (a string, or the ProxyInfo with `descricao`). */
   proxy?: string | ProxyInfo | null;
+  /** False until the user picked a connection (first run): the login waits for it. */
+  conexaoEscolhida?: boolean;
+  conexoes?: Pick<Conexoes, 'ativa' | 'lista'> | null;
 }
 
 export interface Opcoes {
@@ -65,8 +85,10 @@ export interface Opcoes {
   modoEnvio: 'direto' | 'cache';
   cachePreviasMB: number;
   pastaCache: string;
+  apagarAposEnvio?: boolean;
 }
-export interface OpcoesSalvar extends Omit<Opcoes, 'platform' | 'pastaCache'> { pastaCache?: string }
+/** Every Settings section saves only its own fields. */
+export type OpcoesSalvar = Partial<Omit<Opcoes, 'platform'>>;
 
 export interface Conversa {
   key: string;
@@ -123,6 +145,13 @@ export interface PreloadApi {
   salvarProxy: Chamada<[cfg: ProxyCfg], { proxy?: string; reconectado?: boolean }>;
   testarProxy: Chamada<[cfg: ProxyCfg], boolean>;
   lerLinkProxy: Chamada<[link: string], ProxyCfg>;
+  conexoes: Chamada<[], Conexoes>;
+  adicionarConexoes: Chamada<[entrada: string | ProxyCfg], ConexoesAdicionadas>;
+  removerConexao: Chamada<[id: string], Conexoes>;
+  testarConexoes: Chamada<[ids?: string[]], Conexoes>;
+  usarConexao: Chamada<[id: string], { proxy?: string; reconectado?: boolean }>;
+  usoCache: Chamada<[], UsoCache>;
+  limparCaches: Chamada<[o: Partial<Record<CategoriaCache, boolean>>], CacheLimpo>;
   cifraLigar: Chamada<[senha: string]>;
   cifraDesligar: Chamada<[senha?: string]>;
   cifraDesbloquear: Chamada<[senha: string]>;

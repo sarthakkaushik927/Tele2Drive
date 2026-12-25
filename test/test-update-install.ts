@@ -1,10 +1,10 @@
 ﻿import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { executar } from './helpers.js';
-import { baixarPacote, guardarInstalacaoWindows, pacoteDaPlataforma, substituirAppImage, mostrarNotas, URL_PREFIXO } from '../src/atualizacao.js';
+import { appAntigoMac, baixarPacote, guardarInstalacaoWindows, limparAtualizacoes, pacoteDaPlataforma, substituirAppImage, mostrarNotas, URL_PREFIXO } from '../src/atualizacao.js';
 
 executar('update installation', async () => {
   const root = await mkdtemp(path.join(process.cwd(), '.test-update-'));
@@ -54,6 +54,77 @@ executar('update installation', async () => {
     await guardarInstalacaoWindows(windows, recovery);
     await rm(path.join(windows, exe));
     assert.equal(await readFile(path.join(recovery, exe), 'utf8'), 'previous executable');
+
+    // --- cleanup of old packages and recovery copies ---
+    const updates = path.join(root, 'updates');
+    const fill = async () => {
+      await rm(updates, { recursive: true, force: true });
+      for (const build of ['0.11.2', '0.11.3-ci.9.1', '0.11.3-ci.10.1', '0.11.3-ci.11.1', '0.11.3-ci.12.1', '0.11.3-ci.13.1']) {
+        await mkdir(path.join(updates, build, 'previous', 'resources'), { recursive: true });
+        await writeFile(path.join(updates, build, 'previous', 'resources', 'app.asar'), 'recovery');
+      }
+      await mkdir(path.join(updates, 'notes'));
+      await writeFile(path.join(updates, '0.11.1'), 'a file, not a folder');
+    };
+    assert.deepEqual(await limparAtualizacoes({ root: updates, atual: '0.11.3-ci.10.1' }), { removidos: [], falhas: [] });
+    // Manual install of ci.10: older and equal builds go; of the newer ones only the newest stays.
+    await fill();
+    await limparAtualizacoes({ root: updates, atual: '0.11.3-ci.10.1' });
+    assert.deepEqual((await readdir(updates)).sort(), ['0.11.1', '0.11.3-ci.13.1', 'notes']);
+    // A pending update that did not take effect keeps its recovery copy, without the partial files.
+    await fill();
+    const pending = path.join(updates, '0.11.3-ci.11.1');
+    await mkdir(path.join(pending, '.previous-abc123', 'app'), { recursive: true });
+    await writeFile(path.join(pending, 'setup.exe.part'), 'partial');
+    await writeFile(path.join(pending, 'setup.exe'), 'package');
+    await limparAtualizacoes({ root: updates, atual: '0.11.3-ci.10.1', pendente: '0.11.3-ci.11.1' });
+    assert.deepEqual((await readdir(updates)).sort(), ['0.11.1', '0.11.3-ci.11.1', '0.11.3-ci.13.1', 'notes']);
+    assert.deepEqual((await readdir(pending)).sort(), ['previous', 'setup.exe']);
+    // The running build is the target or newer: everything goes.
+    await fill();
+    await limparAtualizacoes({ root: updates, atual: '0.11.3-ci.13.1' });
+    assert.deepEqual((await readdir(updates)).sort(), ['0.11.1', 'notes']);
+    // An unknown running build deletes nothing, and one locked folder does not stop the others.
+    await fill();
+    assert.deepEqual((await limparAtualizacoes({ root: updates, atual: 'dev' })).removidos, []);
+    const partial = await limparAtualizacoes({ root: updates, atual: '0.11.3-ci.13.1', remover: async (target) => {
+      if (target.endsWith('ci.9.1')) throw new Error('locked');
+      await rm(target, { recursive: true });
+    } });
+    assert.equal(partial.removidos.length, 5);
+    assert.match(partial.falhas.join(), /ci\.9\.1: locked/);
+    // Links are never followed or removed.
+    const outside = path.join(root, 'outside');
+    await mkdir(outside);
+    await writeFile(path.join(outside, 'keep'), 'keep');
+    await symlink(outside, path.join(updates, '0.10.0'), 'junction');
+    await limparAtualizacoes({ root: updates, atual: '0.11.3-ci.13.1' });
+    assert.equal(await readFile(path.join(outside, 'keep'), 'utf8'), 'keep');
+
+    const images = path.join(root, 'images');
+    await mkdir(images);
+    const image = path.join(images, 'T.AppImage');
+    for (const suffix of ['', '.previous-0.11.3-ci.9.1', '.previous-0.11.3-ci.10.1', '.previous-0.11.3-ci.11.1', '.previous-mine']) {
+      await writeFile(image + suffix, 'image');
+    }
+    await writeFile(path.join(images, 'Other.AppImage.previous-0.11.3-ci.9.1'), 'image');
+    await limparAtualizacoes({ root: updates, atual: '0.11.3-ci.10.1', appImages: [image, image] });
+    assert.deepEqual((await readdir(images)).sort(), ['Other.AppImage.previous-0.11.3-ci.9.1', 'T.AppImage', 'T.AppImage.previous-0.11.3-ci.11.1', 'T.AppImage.previous-mine']);
+
+    // --- the old macOS bundle name ---
+    const apps = path.join(root, 'Applications');
+    const oldApp = path.join(apps, 'Tele2Drive Public.app');
+    const newExe = path.join(apps, 'TeleDrive Public.app', 'Contents', 'MacOS', 'TeleDrive Public');
+    await mkdir(path.dirname(newExe), { recursive: true });
+    assert.equal(await appAntigoMac(newExe), undefined);
+    await mkdir(path.join(oldApp, 'Contents'), { recursive: true });
+    assert.equal(await appAntigoMac(newExe), undefined, 'no Info.plist: not verifiably ours');
+    const plist = (id: string) => writeFile(path.join(oldApp, 'Contents', 'Info.plist'), `<dict><key>CFBundleIdentifier</key>\n<string>${id}</string></dict>`);
+    await plist('com.dimzfrantic.tele2drive');
+    assert.equal(await appAntigoMac(newExe), undefined, 'the personal build is a different app');
+    await plist('com.dimzfrantic.tele2drive.public');
+    assert.equal(await appAntigoMac(newExe), oldApp);
+    assert.equal(await appAntigoMac(path.join(oldApp, 'Contents', 'MacOS', 'Tele2Drive Public')), undefined, 'never the running app');
 
     const data = path.join(root, 'data');
     await mkdir(data);

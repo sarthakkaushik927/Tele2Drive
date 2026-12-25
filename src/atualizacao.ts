@@ -5,7 +5,7 @@
 import https from 'node:https';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { chmod, copyFile, cp, link, lstat, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, cp, link, lstat, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Readable, Transform, Writable } from 'node:stream';
@@ -232,6 +232,79 @@ export async function guardarInstalacaoWindows(installed: string, recovery: stri
     await rename(staged, recovery);
   } finally {
     await rm(temp, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+type Remover = (target: string) => Promise<void>;
+const PACOTE = /^\d+\.\d+\.\d+(?:-ci\.\d+\.\d+)?$/;
+
+// original-fs for the same reason as cpSemAsar: recovery copies hold resources\app.asar. The
+// retries cover Setup, which can still be open when it starts the new app.
+function rmSemAsar(): Remover {
+  let remove = rm;
+  try { remove = (createRequire(__filename)('original-fs') as typeof import('node:fs')).promises.rm; } catch { /* plain Node */ }
+  return (target) => remove(target, { force: true, recursive: true, maxRetries: 10, retryDelay: 500 });
+}
+
+const listar = (dir: string) => readdir(dir, { withFileTypes: true }).catch((error) => {
+  if (error.code === 'ENOENT') return [];
+  throw error;
+});
+
+/**
+ * Deletes what earlier updates left behind: packages and recovery copies in root/<build>, and the
+ * "<AppImage>.previous-<build>" files on Linux. A recovery copy goes only when the running build is
+ * its target or newer. Of the newer builds, the pending one and the newest download are kept.
+ * Links and unknown names are left alone. Returns what was removed and what could not be.
+ */
+export async function limparAtualizacoes({ root, atual, pendente, appImages = [], remover = rmSemAsar() }: {
+  root: string; atual: string; pendente?: string; appImages?: string[]; remover?: Remover;
+}): Promise<{ removidos: string[]; falhas: string[] }> {
+  const alvos: string[] = [];
+  if (PACOTE.test(atual)) {
+    const builds = (await listar(root)).filter((e) => e.isDirectory() && PACOTE.test(e.name)).map((e) => e.name);
+    const maisNova = builds.reduce((a, b) => (comparar(b, a) > 0 ? b : a), atual);
+    for (const build of builds) {
+      const dir = path.join(root, build);
+      if (comparar(build, atual) <= 0 || (build !== pendente && build !== maisNova)) alvos.push(dir);
+      else {
+        // interrupted recovery copies and downloads
+        for (const e of await listar(dir)) {
+          if ((e.isDirectory() && e.name.startsWith('.previous-')) || (e.isFile() && e.name.endsWith('.part'))) alvos.push(path.join(dir, e.name));
+        }
+      }
+    }
+    for (const appImage of new Set(appImages)) {
+      const prefixo = path.basename(appImage) + '.previous-';
+      for (const e of await listar(path.dirname(appImage))) {
+        const build = e.name.slice(prefixo.length);
+        if (e.isFile() && e.name.startsWith(prefixo) && PACOTE.test(build) && comparar(build, atual) <= 0) {
+          alvos.push(path.join(path.dirname(appImage), e.name));
+        }
+      }
+    }
+  }
+  const removidos: string[] = [], falhas: string[] = [];
+  for (const alvo of alvos) {
+    try { await remover(alvo); removidos.push(alvo); } catch (error) { falhas.push(`${alvo}: ${(error as Error).message}`); }
+  }
+  return { removidos, falhas };
+}
+
+/**
+ * macOS: the app was renamed from "Tele2Drive Public" to "TeleDrive Public", so Finder keeps both.
+ * Returns the old bundle beside the running one, only when its Info.plist has our bundle ID.
+ */
+export async function appAntigoMac(execPath: string): Promise<string | undefined> {
+  const atual = path.resolve(path.dirname(execPath), '..', '..');
+  const antigo = path.join(path.dirname(atual), 'Tele2Drive Public.app');
+  if (!atual.endsWith('.app') || antigo === atual) return undefined;
+  try {
+    if (!(await lstat(antigo)).isDirectory() || await realpath(antigo) === await realpath(atual)) return undefined;
+    const plist = await readFile(path.join(antigo, 'Contents', 'Info.plist'), 'utf8');
+    return /<key>CFBundleIdentifier<\/key>\s*<string>com\.dimzfrantic\.tele2drive\.public<\/string>/.test(plist) ? antigo : undefined;
+  } catch {
+    return undefined;
   }
 }
 

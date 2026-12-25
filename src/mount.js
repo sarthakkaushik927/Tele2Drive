@@ -256,7 +256,7 @@ class Mounter {
 
   hasRclone() { return fs.existsSync(this.rclonePath); }
 
-  async mount({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, cifrado }) {
+  async mount({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, cifrado, apagarAposEnvio = false }) {
     letter = String(letter || 'T').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'T';
     // Never mistake our own running rclone (a remount without unmount) for a leftover.
     if (!this.proc) await killStaleRclone(this.pidFile, { log: this.log });
@@ -288,16 +288,16 @@ class Mounter {
       if (!stat.isDirectory() || info.entries.length) {
         throw new Error(`Mount folder must be an empty directory: ${target}`);
       }
-      return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, cifrado, device: stat.dev });
+      return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, cifrado, apagarAposEnvio, device: stat.dev });
     }
     if (await driveExists(letter)) throw new Error(`Drive ${letter}: is already in use. Pick another one.`);
     const winfsp = winfspInstalled({ fresh: true });
-    if (this.hasRclone() && winfsp) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, cifrado });
+    if (this.hasRclone() && winfsp) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, cifrado, apagarAposEnvio });
     if (!winfsp) this.log('WinFsp not found — using the native Windows mode (50 MB limit per file).');
     return this._mountNetUse({ letter, port });
   }
 
-  async _mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, cifrado, device }) {
+  async _mountRclone({ letter, port, token, label, cacheSizeGB, comCache, userId, channelId, cifrado, apagarAposEnvio = false, device }) {
     const target = mountPath(letter);
     label = normalizeVolumeLabel(label);
     this.cacheRemoteName = cacheRemoteName(userId, channelId);
@@ -311,11 +311,13 @@ class Mounter {
     // Rclone hashes command-line/environment backend overrides into its VFS cache
     // name. A private named config keeps the cache stable across random HTTP ports
     // and tokens, while a different Telegram user or channel gets a different cache.
+    // pacer_min_sleep: rclone's default spaces requests 10 ms apart to be kind to remote
+    // servers. This one is local, and thousands of small files mean thousands of requests.
     const configDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'tele2drive-rclone-'));
     const configPath = path.join(configDir, 'rclone.conf');
     const cleanupConfig = () => fs.promises.rm(configDir, { recursive: true, force: true }).catch(() => {});
     try {
-      await fs.promises.writeFile(configPath, `[${this.cacheRemoteName}]\ntype = webdav\nurl = http://127.0.0.1:${port}/\nbearer_token = ${token}\nvendor = other\n`, { mode: 0o600 });
+      await fs.promises.writeFile(configPath, `[${this.cacheRemoteName}]\ntype = webdav\nurl = http://127.0.0.1:${port}/\nbearer_token = ${token}\nvendor = other\npacer_min_sleep = 1ms\n`, { mode: 0o600 });
     } catch (err) { await cleanupConfig(); throw err; }
     const args = [
       'mount', `${this.cacheRemoteName}:`, isWindows ? `${letter}:` : target,
@@ -327,8 +329,10 @@ class Mounter {
       // rclone never evicts dirty (not yet uploaded) files, so unfinished uploads are kept.
       `--vfs-cache-mode=${comCache && !cifrado ? 'full' : 'writes'}`,
       `--vfs-cache-max-size=${cacheSizeGB || 10}G`,
-      `--vfs-cache-max-age=${cifrado ? '1m' : '168h'}`,
-      ...(cifrado ? ['--vfs-cache-poll-interval=30s'] : []),
+      // Uploaded copies go shortly after the upload unless the user wants to keep them. 30 s is
+      // longer than the index takes to be saved, so a crash cannot lose both copy and record.
+      `--vfs-cache-max-age=${apagarAposEnvio ? '30s' : cifrado ? '1m' : '168h'}`,
+      ...(apagarAposEnvio ? ['--vfs-cache-poll-interval=10s'] : cifrado ? ['--vfs-cache-poll-interval=30s'] : []),
       // A zero delay races Explorer's close-then-rename operations: rclone can upload
       // the old name before its VFS has applied the rename. Let metadata changes settle.
       '--vfs-write-back=3s',
@@ -340,14 +344,16 @@ class Mounter {
       // the PROPFIND traffic Explorer's constant re-enumeration generates.
       '--dir-cache-time=30s',
       '--poll-interval=0',
-      // The backend now times out stuck Telegram calls itself, so a stalled request no longer
-      // needs hours of slack; 15 min still covers finalizing a 256 MiB segment plus retries.
-      '--timeout=15m',
+      // The backend times out stuck Telegram calls itself. This has to outlast a large file that
+      // waits for its turn, because the backend sends only a few large files at the same time.
+      '--timeout=2h',
       // Keep large copies from filling the disk that holds the write cache.
       '--vfs-cache-min-free-space=2G',
       '--contimeout=30s',
       '--low-level-retries=20',
-      '--transfers=2',
+      // Small files are published in groups, which needs many of them on the way at once. The
+      // backend limits the large ones itself (src/webdav.js).
+      '--transfers=24',
       `--cache-dir=${this.cacheDir}`,
       ...(isWindows || process.platform === 'darwin' ? [`--volname=${label}`] : []),
       ...(isWindows ? ['-o', 'FileSystemName=TeleDrive'] : []),

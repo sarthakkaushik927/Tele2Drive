@@ -7,7 +7,8 @@ const canais = [
   'limparPrevias', 'montar', 'desmontar', 'instalarWinfsp', 'abrirUnidade', 'letras', 'backup',
   'conversas', 'salvarSync', 'sincronizar', 'buscarMudancas', 'reativarPasta', 'esquecerPasta',
   'sair', 'abrirDados', 'opcoes', 'salvarOpcoes', 'escolherPastaCache', 'validarChaveApi',
-  'salvarChaveApi', 'limparChaveApi', 'proxy', 'salvarProxy', 'testarProxy', 'lerLinkProxy', 'cifraLigar', 'cifraDesligar', 'cifraDesbloquear', 'cifraTrocar',
+  'salvarChaveApi', 'limparChaveApi', 'proxy', 'salvarProxy', 'testarProxy', 'lerLinkProxy',
+  'conexoes', 'adicionarConexoes', 'removerConexao', 'testarConexoes', 'usarConexao', 'usoCache', 'limparCaches', 'cifraLigar', 'cifraDesligar', 'cifraDesbloquear', 'cifraTrocar',
   'verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao', 'instalarAtualizacao',
 ];
 

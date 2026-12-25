@@ -23,20 +23,20 @@ On macOS and Linux the mount point is `~/Tele2Drive`. The directory must be empt
 ## Set up a Telegram API ID and API hash
 
 1. Sign in at [my.telegram.org](https://my.telegram.org) and open **API development tools**.
-2. Register an app and copy your numeric `api_id` and private `api_hash` into TeleDrive's first-run form. Later, edit them under **Options → Telegram app key**. Changing the key requires signing in again.
+2. Register an app and copy your numeric `api_id` and private `api_hash` into TeleDrive's first-run form. Later, edit them under **Settings → Account & key**. Changing the key requires signing in again.
 3. Sign in by scanning the QR code with Telegram or entering your phone number and verification code. Telegram two-step verification is also supported.
 
 Public packages ship without an app key. Keep your API hash and Telegram session private. Credentials use the app's local encrypted configuration.
 
 ### Telegram proxy support
 
-Under **Options → Telegram proxy**, or on the sign-in screen, configure SOCKS5 or MTProto and test the connection. The app accepts Telegram proxy links and applies the settings to the main connection and upload pool. MTProto accepts standard 16-byte and `dd` secrets. FakeTLS `ee` secrets are unsupported. The proxy logic has automated tests. Live proxy traffic remains unverified.
+The first run starts with **Choose your connection**; later it is under **Settings → Connection**. Paste one or more Telegram proxy links (or type a SOCKS5 or MTProto proxy), choose **Test all** to compare them with the direct connection, then pick one. It is used for sign-in, uploads and downloads. MTProto accepts standard 16-byte and `dd` secrets. FakeTLS `ee` secrets are unsupported. The proxy logic has automated tests. Live proxy traffic remains unverified.
 
 ## Large files, write caching, and encryption
 
 - **Large-file uploads.** Files larger than 256 MiB are split into segments and sent in 512 KiB chunks over pooled Telegram connections. A file enters the index after its segments finish uploading. Telegram limits and network conditions still affect throughput and availability.
-- **Write caching.** TeleDrive stages file-manager writes locally and starts upload after a short write-back delay. This supports seeking, resizing and immediate rename. Full cache mode also caches reads. Options lets you choose the cache location and configure preview caching. Keep the source file until the app confirms the upload.
-- **Optional file encryption.** Enable encryption in Options to encrypt new uploads locally before sending them to Telegram. Keep your encryption password. With the key loaded, the mounted drive uses write-only caching and ages out completed plaintext writes after about a minute. Pending writes remain plaintext on disk until upload completes. Use BitLocker, FileVault or LUKS if the local cache needs protection.
+- **Write caching.** TeleDrive stages file-manager writes locally and starts upload after a short write-back delay. This supports seeking, resizing and immediate rename. Full cache mode also caches reads. Uploaded files are removed from the cache within about a minute; turn that off under **Settings → Uploads** to keep them. **Settings → Storage & cache** shows the space used, clears it, and sets the cache location and preview cache size. Keep the source file until the app confirms the upload.
+- **Optional file encryption.** Enable encryption in **Settings → Encryption** to encrypt new uploads locally before sending them to Telegram. Keep your encryption password. With the key loaded, the mounted drive uses write-only caching and ages out completed plaintext writes after about a minute. Pending writes remain plaintext on disk until upload completes. Use BitLocker, FileVault or LUKS if the local cache needs protection.
 - **Tray behavior.** Closing the window hides it while the drive and uploads continue running. Use **Quit** in the tray to unmount and exit. Cached pending writes are retained for recovery.
 - **Telegram sync.** Import files from selected conversations and schedule sync from the app.
 

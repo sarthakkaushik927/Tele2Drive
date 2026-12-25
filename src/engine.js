@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { IndexStore } = require('./index-store');
-const { TelegramStorage, validarChave } = require('./telegram');
+const { TelegramStorage, validarChave, testarConexao } = require('./telegram');
 const { normalizeProxy, describeProxy } = require('./proxy');
 const { DriveServer } = require('./webdav');
 const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo, mountPath } = require('./mount');
@@ -13,6 +13,9 @@ const QRCode = require('qrcode');
 const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
 const { Pastas } = require('./pastas');
 const cifra = require('./cifra');
+const { FilaExclusao } = require('./exclusoes');
+const { Conexoes, DIRETA } = require('./conexoes');
+const { medirPasta, medirUpload, limparUpload, esvaziarPasta, temEnviados } = require('./cache-local');
 
 function normalizaTelefone(p) {
   let s = String(p || '').trim();
@@ -38,6 +41,7 @@ const EMIT_BG_MS = 5000;
 // should not poll Telegram every minute for hours on end.
 const BUSCA_FG_MS = 60 * 1000, BUSCA_BG_MS = 5 * 60 * 1000;
 const PASTAS_FG_MS = 2 * 60 * 1000, PASTAS_BG_MS = 10 * 60 * 1000;
+const BACKUP_MS = 30 * 1000, BACKUP_MAX_MS = 5 * 60 * 1000; // index backup: after a quiet moment, but never later than the maximum
 const RECONCILIAR_FG_MS = 5 * 60 * 1000, RECONCILIAR_BG_MS = 30 * 60 * 1000;
 
 class Engine {
@@ -81,6 +85,8 @@ class Engine {
     this._backingUp = false;
     this.index.onChange = () => { this._scheduleBackup(); this._emit(); };
     this.pastas = new Pastas(this);
+    this._conexoes = new Conexoes(this.config.conexoesSalvas, () => this._emit());
+    this._conexoes.garantir(this._proxy()); // a proxy saved before the list existed
   }
 
   /** Onde ficam os caches (padrão: pasta de dados; a pessoa pode escolher outro disco em Opções). */
@@ -115,12 +121,16 @@ class Engine {
     if (!v) { clearTimeout(this._emitT); this._emitT = null; this._ultimoEmit = 0; this._emit(); }
   }
 
-  /** Folder list for the UI: cache it per index revision. */
+  /**
+   * Folder list for the UI. It counts the files of every folder, so while files keep changing it
+   * is reused for a while (longer when it is slow); a change to the folders themselves shows at once.
+   */
   _pastasLista() {
-    const c = this._cachePastas;
-    if (c && c.rev === this.index.rev && Date.now() - c.at < 30000) return c.v;
+    const c = this._cachePastas, inicio = Date.now();
+    const pastas = JSON.stringify(Object.entries(this.pastas.mapa()).map(([k, e]) => [k, e.path, e.title, !!e.off]));
+    if (c && c.pastas === pastas && inicio - c.at < (c.rev === this.index.rev ? 30000 : c.validade)) return c.v;
     const v = this.pastas.lista();
-    this._cachePastas = { rev: this.index.rev, at: Date.now(), v };
+    this._cachePastas = { rev: this.index.rev, pastas, at: Date.now(), validade: Math.max(2000, (Date.now() - inicio) * 50), v };
     return v;
   }
 
@@ -144,6 +154,8 @@ class Engine {
       cachePreviasMB: this._limitePrevias(),
       cifra: this._cifraInfo(),
       proxy: this._proxyInfo(),
+      conexaoEscolhida: this._conexaoEscolhida(),
+      conexoes: this._listaConexoes(),
       freeLetters: this._letters || [],
       winfsp: winfspInstalled(),
       rclone: this.mounter.hasRclone(),
@@ -216,7 +228,9 @@ class Engine {
     if (this._enviando()) throw new Error('Wait for the current uploads to finish before changing the proxy.');
     this.config.proxy = settings;
     if (segredo) this.config.proxySecret = segredo; else delete this.config.proxySecret;
-    this.saveConfig(this.config);
+    this._conexoes.garantir(this._proxy());
+    this.config.conexaoEscolhida = true;
+    this._salvarConexoes();
     const descricao = describeProxy(this._proxy());
     this.log('Telegram connection:', descricao);
     let reconectado = false;
@@ -246,6 +260,109 @@ class Engine {
     const proxy = settings.type === 'none' ? null : (settings.type === 'mtproto' ? { ...settings, secret: segredo } : { ...settings, password: segredo || undefined });
     await validarChave(k.apiId, k.apiHash, proxy);
     return true;
+  }
+
+  // ---------- Saved connections: test them, then choose one ----------
+  /** False until a connection was picked (or a login made without the picker, in older versions). */
+  _conexaoEscolhida() { return !!(this.config.conexaoEscolhida || this.config.session || this._proxy()); }
+
+  _listaConexoes() {
+    const ativa = this._conexoes.garantir(this._proxy());
+    return { ativa, lista: this._conexoes.lista(ativa) };
+  }
+
+  _salvarConexoes() {
+    const txt = this._conexoes.serializar();
+    if (txt) this.config.conexoesSalvas = txt; else delete this.config.conexoesSalvas;
+    this.saveConfig(this.config);
+    this._emit();
+  }
+
+  conexoes() { return { escolhida: this._conexaoEscolhida(), ...this._listaConexoes() }; }
+
+  /** Adds proxies from pasted links (string) or one typed by hand ({type, host, port, ...}). */
+  adicionarConexoes(entrada) {
+    const r = this._conexoes.adicionar(entrada);
+    if (r.adicionadas) this._salvarConexoes();
+    return { ...r, ...this.conexoes() };
+  }
+
+  removerConexao(id) {
+    if (id === DIRETA) throw new Error('The direct connection cannot be removed.');
+    if (id === this._listaConexoes().ativa) throw new Error('This connection is in use. Switch to another one first.');
+    this._conexoes.remover(id);
+    this._salvarConexoes();
+    return this.conexoes();
+  }
+
+  /** Tests the given connections, or all of them, without touching the one in use. */
+  async testarConexoes(ids) {
+    await this._conexoes.testar((proxy) => testarConexao(proxy, this._api() || {}), Array.isArray(ids) ? ids : undefined);
+    return this.conexoes();
+  }
+
+  async usarConexao(id) {
+    const c = this._conexoes.obter(id);
+    if (id !== this._listaConexoes().ativa) return this.setProxy(c || { type: 'none' });
+    this.config.conexaoEscolhida = true;
+    this._salvarConexoes();
+    return { proxy: describeProxy(c), reconectado: false };
+  }
+
+  // ---------- Space used on this computer ----------
+  _pastasDeUpload() { return new Set([path.resolve(this.mounter.cacheDir), path.resolve(this.dataDir, 'cache')]); }
+  _pastasTemporarias() { return [path.join(this.mounter.cacheDir, 'tmp'), path.join(this.dataDir, 'temp')]; }
+
+  async usoCache() {
+    const [upload, previas, atualizacoes, ...temp] = await Promise.all([
+      medirUpload(this._pastasDeUpload()),
+      medirPasta(path.join(this._pastaCache(), 'previas')),
+      medirPasta(path.join(this.dataDir, 'updates')),
+      ...this._pastasTemporarias().map((d) => medirPasta(d)),
+    ]);
+    const temporarios = temp.reduce((a, x) => ({ bytes: a.bytes + x.bytes, arquivos: a.arquivos + x.arquivos }));
+    return { upload, previas, temporarios, atualizacoes, total: upload.bytes + previas.bytes + temporarios.bytes + atualizacoes.bytes };
+  }
+
+  /**
+   * Clears the chosen caches. Files that Telegram does not have yet are never deleted.
+   * Returns { liberados (bytes), pendentes (files kept), uso (what is left) }.
+   */
+  async limparCaches({ upload, previas, temporarios, atualizacoes } = {}) {
+    if (this._limpando) throw new Error('The caches are already being cleared.');
+    this._limpando = true;
+    try {
+      const antes = await this.usoCache();
+      if (upload) await this._limparUpload();
+      if (previas) {
+        if (this.tg && this.tg.previas) await this.tg.previas.limpar();
+        else await esvaziarPasta(path.join(this._pastaCache(), 'previas'));
+      }
+      // While mounted, rclone may be writing here: leave recent files alone.
+      if (temporarios) for (const d of this._pastasTemporarias()) await esvaziarPasta(d, this.mounter.letter ? 10 * 60 * 1000 : 0);
+      if (atualizacoes) await esvaziarPasta(path.join(this.dataDir, 'updates'));
+      const uso = await this.usoCache();
+      const liberados = Math.max(0, antes.total - uso.total);
+      this.log(`Caches cleared: ${(liberados / 1048576).toFixed(1)} MB freed.`);
+      this._emit();
+      return { liberados, pendentes: uso.upload.pendentes, uso };
+    } finally { this._limpando = false; }
+  }
+
+  /**
+   * rclone remembers what it has on disk, so its folder is only touched while the drive is
+   * unmounted: the drive goes away for a moment and comes back on the same letter.
+   */
+  async _limparUpload() {
+    const letra = this.mounter.mode === 'rclone' ? this.mounter.letter : null;
+    if (!letra) { await limparUpload(this._pastasDeUpload()); return; }
+    const emUso = this.mounter.cacheRemoteName;
+    await limparUpload(this._pastasDeUpload(), emUso);
+    if (!(await temEnviados(this.mounter.cacheDir, emUso))) return;
+    if (this.server && this.server.active.size) throw new Error('Files are being transferred. Clear the upload cache when they finish.');
+    await this.unmount();
+    try { await limparUpload(this._pastasDeUpload()); }
+    finally { await this.mount(letra); }
   }
 
   _newClient(session) {
@@ -534,11 +651,12 @@ class Engine {
     const ch = await comTempo(this.tg.ensureChannel(this.config.channel), 60000);
     if (ch.created) this.log('Private channel created:', ch.title);
     else this.log('Using channel:', ch.title || this.config.channel?.title);
+    this.config.conexaoEscolhida = true; // logging out later does not ask again
     this.config.channel = { id: ch.id, hash: ch.hash, title: ch.title || this.config.channel?.title || 'TeleDrive' };
     this.saveConfig(this.config);
     await this._loadIndex(ch.created);
     this._carregarChave();
-    if (this.index.meta.cifra && !this.tg.chave) this.log('This account has encrypted files: enter the password in Options > Encryption to open them on this computer.');
+    if (this.index.meta.cifra && !this.tg.chave) this.log('This account has encrypted files: enter the password in Settings > Encryption to open them on this computer.');
     this.status = 'conectado';
     await this._startServer();
     this._iniciarTimers();
@@ -788,7 +906,16 @@ class Engine {
     if (this.server) return;
     this.token = crypto.randomBytes(24).toString('hex');
     const pa = this.pastas;
+    this.exclusoes = new FilaExclusao({
+      // this.tg on purpose: changing the proxy replaces the client.
+      apagar: (ids, canal) => comTempo(this.tg.deleteMessages(ids, canal), 60000),
+      emUso: (parte) => this.index.emUso(parte),
+      log: this.log,
+      arquivo: path.join(this.dataDir, 'exclusoes.json'),
+      conta: String(this.config.channel?.id || ''),
+    });
     this.server = new DriveServer({
+      exclusoes: this.exclusoes,
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
       ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); } },
     });
@@ -806,7 +933,7 @@ class Engine {
       const pref = this.config.letter || 'T';
       if (!livres.includes(pref) && livres.length) { this.config.letter = livres.includes('T') ? 'T' : livres[livres.length - 1]; this.saveConfig(this.config); }
     }
-    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: this.config.volumeLabel || 'TeleDrive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache', userId: this.user?.id, channelId: this.config.channel?.id, cifrado: this._cacheProtegido() });
+    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: this.config.volumeLabel || 'TeleDrive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache', userId: this.user?.id, channelId: this.config.channel?.id, cifrado: this._cacheProtegido(), apagarAposEnvio: this.config.apagarAposEnvio !== false });
     this.status = 'montado';
     this._limparDisco(r.mode === 'rclone');
     this.log(`Drive ${mountPath(r.letter)} mounted (${r.mode === 'rclone' ? 'full mode' : 'native mode'}).`);
@@ -858,8 +985,12 @@ class Engine {
    * Opções de cache/envio. Devolve true se a unidade precisa ser remontada para valer.
    * modoEnvio: 'direto' (padrão, nada no disco) | 'cache' (cópia rápida, guarda no disco).
    */
-  setOpcoesCache({ modoEnvio, cachePreviasMB, pastaCache }) {
+  setOpcoesCache({ modoEnvio, cachePreviasMB, pastaCache, apagarAposEnvio }) {
     let remontar = false;
+    if (apagarAposEnvio !== undefined) {
+      if ((this.config.apagarAposEnvio !== false) !== !!apagarAposEnvio) remontar = true;
+      this.config.apagarAposEnvio = !!apagarAposEnvio;
+    }
     if (modoEnvio !== undefined) {
       const m = modoEnvio === 'cache' ? 'cache' : 'direto';
       if ((this.config.modoEnvio === 'cache' ? 'cache' : 'direto') !== m) remontar = true;
@@ -899,12 +1030,16 @@ class Engine {
   _scheduleBackup() {
     clearTimeout(this._backupTimer);
     if (this._encerrado) { this._backupTimer = null; return; }
-    this._backupTimer = setTimeout(() => this.backupNow().catch((e) => this.log('Index backup failed:', e.message)), 30000);
+    // Files that keep coming for hours used to push the backup away the whole time.
+    this._backupDesde = this._backupDesde || Date.now();
+    const espera = Math.max(1000, Math.min(BACKUP_MS, this._backupDesde + BACKUP_MAX_MS - Date.now()));
+    this._backupTimer = setTimeout(() => { this._backupTimer = null; this.backupNow().catch((e) => this.log('Index backup failed:', e.message)); }, espera);
   }
 
   backupNow() {
     if (!this.tg || !this.tg.peer || this._backingUp) return Promise.resolve();
     this._backingUp = true;
+    this._backupDesde = 0;
     return this._serial(async () => {
       // antes de salvar, junta o que outro computador tenha mudado (para não apagar o trabalho dele)
       try {
@@ -931,6 +1066,7 @@ class Engine {
     this.saveConfig(this.config);
     try { fs.rmSync(path.join(this.dataDir, 'indice.json'), { force: true }); } catch {}
     try { fs.rmSync(this._arqBase(), { force: true }); } catch {}
+    try { fs.rmSync(path.join(this.dataDir, 'exclusoes.json'), { force: true }); } catch {}
     this.index._reset();
     this.user = null; this.status = 'desconectado';
     this._emit();
@@ -960,6 +1096,13 @@ class Engine {
       // Drop keep-alive and stalled connections so close() can finish.
       try { if (srv.server && srv.server.closeAllConnections) srv.server.closeAllConnections(); } catch {}
       await passo('local server', fechar, 5000);
+    }
+    if (this.exclusoes) {
+      const fila = this.exclusoes;
+      this.exclusoes = null;
+      // What does not fit in the time limit is kept on disk and deleted on the next start.
+      if (fila.tamanho && this.tg) await passo('pending deletions', fila.esvaziar(), 4000);
+      fila.encerrar();
     }
     await passo('index base copy', this._filaBase || Promise.resolve(), 3000);
     if (this.status === 'montado') this.status = 'conectado';

@@ -156,8 +156,11 @@ class Pastas {
         lote.forEach((x, j) => {
           if (!novos[j]) return;
           const velho = x.n.parts[x.i];
+          const novo = { ...velho, msgId: novos[j], chat: ref, dono: true };
+          // Deleted or replaced while Telegram was forwarding: the forwarded copy is not needed.
+          if (this.index.nodes.get(keyOf(x.n.path)) !== x.n) { antigos.push(novo); return; }
+          this.index.trocarParte(x.n, x.i, novo);
           antigos.push(velho);
-          x.n.parts[x.i] = { ...velho, msgId: novos[j], chat: ref, dono: true };
           movidos++;
         });
         this.index.changed();
@@ -237,7 +240,7 @@ class Pastas {
         if (legenda.startsWith('🔒 ')) continue; // arquivo cifrado enviado pela unidade: só o índice sabe o nome
         if (legenda.startsWith('📁 ')) {
           // enviado pela unidade (talvez em outro PC): espera o índice de lá; depois recupera no caminho original
-          if (/\(parte \d+(\/\d+)?\)$/.test(legenda)) continue;
+          if (/\(parte? \d+(\/\d+)?\)$/.test(legenda)) continue;
           if (Date.now() - msg.date * 1000 < ESPERA_LEGENDA) { menorAdiado = Math.min(menorAdiado, msg.id); continue; }
           const orig = norm(legenda.slice(2).trim());
           const rel = orig.split('/').slice(2).join('/');
@@ -323,17 +326,18 @@ class Pastas {
     return e;
   }
 
+  _arquivosEm(chave) {
+    let n = 0;
+    const fila = [chave];
+    while (fila.length) for (const ck of this.index.children.get(fila.pop()) || []) {
+      if (this.index.children.has(ck)) fila.push(ck); else n++;
+    }
+    return n;
+  }
+
   lista() {
     const pastas = Object.entries(this.mapa());
-    const totais = new Map(pastas.filter(([, e]) => !e.off).map(([k]) => [k, 0]));
-    for (const n of this.index.nodes.values()) {
-      if (n.type !== 'file') continue;
-      let pai = parentOf(keyOf(n.path));
-      while (pai !== '/') {
-        if (totais.has(pai)) totais.set(pai, totais.get(pai) + 1);
-        pai = parentOf(pai);
-      }
-    }
+    const totais = new Map(pastas.filter(([, e]) => !e.off).map(([k]) => [k, this._arquivosEm(k)]));
     return pastas.map(([k, e]) => ({
       chave: k, path: e.path, title: e.title, off: !!e.off, apagado: !!e.apagado, arquivos: totais.get(k) || 0,
     })).sort((a, b) => a.path.localeCompare(b.path, 'pt-BR'));

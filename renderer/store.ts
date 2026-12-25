@@ -9,6 +9,7 @@ import { api, chamar as chamarIpc, type Estado } from './api';
 
 export type Tela = 'unidade' | 'sync' | 'opcoes' | 'registro' | 'atualizacoes';
 export type Aba = 'qr' | 'tel';
+export type Secao = 'geral' | 'conexao' | 'envios' | 'armazenamento' | 'cifra' | 'conta';
 export interface Aviso { msg: string; erro: boolean; visivel: boolean }
 export interface Atualizacao { versao: string; atual: string; pronto?: boolean; percent?: number }
 
@@ -16,6 +17,10 @@ export interface Loja {
   estado: Estado | null;
   tela: Tela;
   aba: Aba;
+  /** Open section of the Settings screen. */
+  secao: Secao;
+  /** The user reopened the connection step from the login screen. */
+  escolhendoConexao: boolean;
   /** Public build: the user asked to change the key from the login screen. */
   editandoChave: boolean;
   /** A newer build and its download state. */
@@ -30,6 +35,8 @@ let atual: Loja = {
   estado: null,
   tela: 'unidade',
   aba: 'qr',
+  secao: 'geral',
+  escolhendoConexao: false,
   editandoChave: false,
   atualizacao: null,
   versaoInstalada: '',
@@ -54,6 +61,17 @@ export function mudar(patch: Partial<Loja>, sincrono = false) {
 
 export const logado = (s: Estado | null) => !!s && (s.status === 'conectado' || s.status === 'montado');
 
+/**
+ * The connection step owns the login screen until a connection was chosen (first run), or while
+ * the user is changing it. A saved login that is reconnecting is never interrupted on its own.
+ */
+export const noPassoConexao = (l: Pick<Loja, 'estado' | 'escolhendoConexao'>) => {
+  const s = l.estado;
+  if (!s || logado(s)) return false;
+  if (s.status === 'desconectado' || s.status === 'aguardando-qr') return l.escolhendoConexao || s.conexaoEscolhida === false;
+  return l.escolhendoConexao && s.status === 'reconectando';
+};
+
 /** Applies an engine state: keeps the screen consistent and starts the QR login on its own. */
 export function aplicarEstado(s: Estado, sincrono = false) {
   pendente = null;
@@ -66,7 +84,8 @@ export function aplicarEstado(s: Estado, sincrono = false) {
 function efeitos() {
   const { estado: s, aba, editandoChave } = atual;
   if (!s) return;
-  if (logado(s)) { qrPedido = false; return; }
+  if (logado(s)) { qrPedido = false; if (atual.escolhendoConexao) mudar({ escolhendoConexao: false }); return; }
+  if (noPassoConexao(atual)) return;   // no login traffic before the connection is chosen
   const formChave = !s.hasApi || editandoChave;
   // QR Code starts by itself, no clicking needed
   if (s.hasApi && !formChave && aba === 'qr' && s.status === 'desconectado' && !qrPedido) { qrPedido = true; void api.qrIniciar(); }

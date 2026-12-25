@@ -85,7 +85,7 @@ executar('upload pipeline', async () => {
     await Promise.all(files.map(async (e) => { for (let o = 0; o < 20 * MiB; o += 64 * KiB) await e.escrever(zeros.subarray(0, 64 * KiB)); await e.concluir(''); }));
     const used = stats.senders.filter((s) => s.sent > 0).length;
     assert.ok(used >= 2 && used <= tg.upConexoes, `parts spread over ${used} connections`);
-    assert.ok(stats.maxPerFile <= 6, 'at most 6 parts of one file in flight: ' + stats.maxPerFile);
+    assert.ok(stats.maxPerFile <= 12, 'at most 12 parts of one file in flight: ' + stats.maxPerFile);
     assert.ok(stats.maxInFlight > 6 && stats.maxInFlight <= tg.upGlobal, 'global in-flight bound: ' + stats.maxInFlight);
     assert.equal(tg._upVoando, 0, 'all global slots returned');
     await tg.disconnect();

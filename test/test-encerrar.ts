@@ -217,7 +217,7 @@ executar('shutdown', async () => {
     console.log('OK remount keeps our own live rclone');
   }
 
-  // 11. rclone flags: bounded I/O timeout and a free-space floor for the VFS cache.
+  // 11. rclone flags: I/O timeout and a free-space floor for the VFS cache.
   {
     const modPath = require.resolve('../src/mount');
     const original = cp.spawn;
@@ -230,8 +230,8 @@ executar('shutdown', async () => {
       await assert.rejects(m._mountRclone({ letter: 'T', port: 1234, token: 'tok', label: 'Tele2Drive', cacheSizeGB: 10, comCache: false, userId: 1, channelId: 2, device: -1, cifrado: false }), /could not mount|Timed out/);
     } finally { cp.spawn = original; delete require.cache[modPath]; }
     assert.ok(capturados.length > 0, 'rclone spawn captured');
-    assert.ok(capturados.includes('--timeout=15m'), 'I/O timeout 15m');
-    assert.ok(!capturados.some((a) => a === '--timeout=2h'), 'no 2h timeout');
+    // Has to outlast a large file waiting for its turn (src/webdav.js sends 3 at a time).
+    assert.ok(capturados.includes('--timeout=2h'), 'I/O timeout 2h');
     assert.ok(capturados.includes('--vfs-cache-min-free-space=2G'), 'cache keeps 2G free');
     assert.ok(capturados.includes('--dir-cache-time=30s'));
     console.log('OK rclone flags');

@@ -77,7 +77,8 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .linha { display: flex; gap: 12px; flex-wrap: wrap; }
 .linha label { flex: 1 1 140px; min-width: 0; }
 .linha .largo { flex: 3 1 260px; }
-input, select { min-width: 0; background: var(--surface); color: var(--ink); border: 1px solid var(--ink); border-radius: 0; padding: 8px 10px; font: inherit; }
+input, select, textarea { min-width: 0; background: var(--surface); color: var(--ink); border: 1px solid var(--ink); border-radius: 0; padding: 8px 10px; font: inherit; }
+textarea { resize: vertical; font: 12px/1.5 Consolas, monospace; }
 .chave { flex-direction: row; align-items: center; gap: 10px; font-size: 14px; }
 .chave input, .conv input { width: 17px; height: 17px; accent-color: var(--accent); }
 .opcao { align-items: flex-start; }
@@ -151,6 +152,47 @@ details[open] summary { margin-bottom: 8px; }
 #listaPastas .conv { cursor: default; }
 #listaPastas button { padding: 5px 8px; font-size: 12px; }
 
+.ajustes { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 24px; align-items: start; }
+.ajustes-nav { position: sticky; top: 0; flex-direction: column; flex-wrap: nowrap; gap: 0; border: 1px solid var(--ink); }
+.secao { border: 0; border-inline-start: 4px solid transparent; background: var(--surface); color: var(--ink); padding: 9px 12px; font: inherit; text-align: left; cursor: pointer; }
+.secao:hover { text-decoration: underline; text-underline-offset: .2em; }
+.secao.ativo { border-inline-start-color: var(--accent); color: var(--accent); font-weight: 650; }
+.secao:focus-visible { outline-offset: -2px; }
+.secao-corpo { display: flex; flex-direction: column; gap: 12px; }
+.secao-titulo { font-size: 20px; letter-spacing: -.02em; }
+
+.conexoes, .con-novo, .con-manual { display: flex; flex-direction: column; gap: 12px; }
+.con-topo { align-items: center; }
+.con-lista, .uso-lista { list-style: none; margin: 0; padding: 0; border: 1px solid var(--ink); }
+.con-lista { max-height: 320px; overflow: auto; }
+.con { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 14px; align-items: center; padding: 8px 12px; }
+.con + .con, .uso-lista li + li { border-top: 1px solid var(--ink); }
+.con-nome { display: flex; flex-direction: row; align-items: center; gap: 10px; min-width: 0; font-size: 14px; }
+label.con-nome { cursor: pointer; }
+.con-nome input { flex: none; width: 17px; height: 17px; accent-color: var(--accent); }
+.con-nome .t { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; }
+.con-nome b { font-weight: 600; }
+.con-selo { border: 1px solid var(--accent); color: var(--accent); padding: 0 6px; font-size: 12px; }
+.con .tag { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.con-ok { color: var(--accent); }
+.con-falha { font-weight: 650; }
+.con-botoes { display: flex; gap: 6px; }
+.con-botoes .sec, .uso-lista .sec { padding: 5px 9px; font-size: 12px; }
+.con-erro { grid-column: 1 / -1; font-size: 12px; overflow-wrap: anywhere; }
+.con-fim { border-bottom: 1px solid var(--ink); padding-block: 2px 16px; }
+.ajustes-corpo .cartao .dica + .acoes { margin-top: 12px; }
+#proxyIgnoradas ul { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.linha-conexao { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.linha-conexao .sec { padding: 5px 9px; font-size: 12px; }
+
+.uso-topo { display: flex; gap: 12px 24px; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; }
+.uso-total { font-size: 26px; line-height: 1.2; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.uso-lista li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 16px; align-items: center; padding: 10px 12px; }
+.uso-nome, .uso-valor { display: flex; flex-direction: column; min-width: 0; }
+.uso-valor { text-align: right; font-variant-numeric: tabular-nums; }
+.uso-lista .barra { grid-column: 1 / -1; height: 6px; }
+#usoResultado:empty { display: none; }
+
 .update-card { max-width: 720px; width: 100%; }
 .update-heading { display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
 .build-label { border: 1px solid var(--ink); padding: 2px 6px; font: 12px/1.5 Consolas, monospace; overflow-wrap: anywhere; }
@@ -158,6 +200,14 @@ details[open] summary { margin-bottom: 8px; }
 @media (max-width: 870px) {
   .topo nav { order: 3; width: 100%; }
   .usuario { display: none; }
+}
+@media (max-width: 900px) {
+  .ajustes .con { grid-template-columns: minmax(0, 1fr) auto; }
+  .ajustes .con-nome { grid-column: 1 / -1; }
+}
+@media (max-width: 660px) {
+  .ajustes { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .ajustes-nav { position: static; flex-direction: row; flex-wrap: wrap; }
 }
 @media (max-width: 540px) {
   .topo { gap: 8px; }

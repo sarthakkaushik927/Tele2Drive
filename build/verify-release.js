@@ -22,7 +22,10 @@ for (const archive of archives) {
     assert.deepEqual(asar.extractFile(archive, 'RELEASE_NOTES.md'), readReleaseNotes());
   }
   assert.ok(files.some((file) => /renderer[/\\]bundle\.js$/.test(file)), 'Renderer bundle missing');
-  for (const module of ['atualizacao', 'proxy', 'cifra']) {
+  // Every TypeScript module in src has to be there compiled; a missing one breaks the app at start.
+  const modules = fs.readdirSync(path.join(__dirname, '..', 'src')).filter((file) => file.endsWith('.ts')).map((file) => path.basename(file, '.ts'));
+  assert.ok(modules.length > 0);
+  for (const module of modules) {
     assert.ok(files.some((file) => file.replace(/\\/g, '/').endsWith(`/src/${module}.js`)), `Compiled ${module} module missing`);
   }
   console.log(`Verified public package: ${archive}`);

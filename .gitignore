@@ -30,3 +30,10 @@ renderer/tailwind.generated.css
 src/atualizacao.js
 src/proxy.js
 src/cifra.js
+src/album.js
+src/baixador.js
+src/cache-local.js
+src/conexoes.js
+src/exclusoes.js
+src/prazo.js
+src/rotas.js

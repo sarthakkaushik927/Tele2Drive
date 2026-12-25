@@ -8,7 +8,7 @@ import cp from 'node:child_process';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tele2drive-cachecifra-'));
 
-async function argsDoRclone(opcoes: { comCache: boolean; cifrado: boolean }) {
+async function argsDoRclone(opcoes: { comCache: boolean; cifrado: boolean; apagarAposEnvio?: boolean }) {
   const modPath = require.resolve('../src/mount');
   const original = cp.spawn;
   let args: string[] = [];
@@ -37,7 +37,9 @@ executar('encrypted cache', async () => {
     const c = await argsDoRclone({ comCache: false, cifrado: false });
     assert.ok(c.includes('--vfs-cache-mode=writes') && c.includes('--vfs-cache-max-age=168h'));
     assert.ok(c.includes('--vfs-write-back=3s'), 'write-back delay coalesces immediate close/rename operations');
-    console.log('OK rclone cache args follow encryption');
+    const d = await argsDoRclone({ comCache: false, cifrado: false, apagarAposEnvio: true });
+    assert.ok(d.includes('--vfs-cache-max-age=30s') && d.includes('--vfs-cache-poll-interval=10s'), 'uploaded copies removed right after the upload');
+    console.log('OK rclone cache args follow encryption and the delete-after-upload option');
   }
 
   // 2. Engine passes the policy and remounts when it changes, deferring during uploads.

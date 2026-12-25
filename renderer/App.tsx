@@ -1,8 +1,8 @@
 import React from 'react';
 import { DrivePanel } from './components/DrivePanel';
 import { LoginPanel } from './components/LoginPanel';
-import { OptionsPanel } from './components/OptionsPanel';
 import { Footer, Header, LogPanel, Toast } from './components/Shell';
+import { SettingsPanel } from './components/SettingsPanel';
 import { SyncPanel } from './components/SyncPanel';
 import { UpdatesPanel } from './components/UpdatesPanel';
 import { logado, useLoja } from './store';
@@ -21,7 +21,7 @@ export function App() {
         <LoginPanel visivel={v.temEstado && !v.logado && v.tela !== 'atualizacoes'} />
         <DrivePanel visivel={tela === 'unidade'} />
         <SyncPanel visivel={tela === 'sync'} />
-        <OptionsPanel visivel={tela === 'opcoes'} />
+        <SettingsPanel visivel={tela === 'opcoes'} />
         <LogPanel visivel={tela === 'registro'} />
         <UpdatesPanel visivel={v.tela === 'atualizacoes'} />
         <Toast />

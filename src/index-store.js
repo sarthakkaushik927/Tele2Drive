@@ -37,7 +37,11 @@ class IndexStore {
   }
 
   _reset() {
-    this._stats = null;
+    // Kept up to date by _contar(): scanning the whole index for every deleted file or state push
+    // is what made thousands of small files slow.
+    this._total = { files: 0, dirs: 0, bytes: 0 };
+    this._usos = new Map(); // tagParte -> how many files use that message
+    this._tombs = null;
     this.nodes.clear(); this.children.clear();
     this.meta = {};
     const now = Date.now();
@@ -92,9 +96,26 @@ class IndexStore {
   }
 
   _clearTomb(k) {
-    if (!this.meta.tombstones) return;
-    delete this.meta.tombstones[k];
-    if (!Object.keys(this.meta.tombstones).length) delete this.meta.tombstones;
+    const t = this.meta.tombstones;
+    if (!t || !(k in t)) return;
+    // Recounted when the object was replaced or grew elsewhere; otherwise one step per removal.
+    if (!this._tombs || this._tombs.obj !== t || this._tombs.n <= 1) this._tombs = { obj: t, n: Object.keys(t).length };
+    delete t[k];
+    if (!--this._tombs.n) { delete this.meta.tombstones; this._tombs = null; }
+  }
+
+  /** Adds (+1) or takes away (-1) a node from the totals and from the message use counts. */
+  _contar(node, sinal) {
+    if (!node || node.path === '/') return;
+    if (node.type === 'dir') { this._total.dirs += sinal; return; }
+    this._total.files += sinal;
+    this._total.bytes += sinal * (node.size || 0);
+    for (const pt of node.parts || []) this._usar(pt, sinal);
+  }
+
+  _usar(pt, sinal) {
+    const t = tagParte(pt), n = (this._usos.get(t) || 0) + sinal;
+    if (n > 0) this._usos.set(t, n); else this._usos.delete(t);
   }
 
   clearTombstonesPrefix(p) {
@@ -111,6 +132,8 @@ class IndexStore {
     const k = keyOf(node.path);
     const pk = keyOf(parentOf(node.path));
     if (!this.nodes.has(pk)) this.mkdirp(parentOf(node.path), true);
+    this._contar(this.nodes.get(k), -1);
+    this._contar(node, 1);
     this.nodes.set(k, node);
     this.children.get(pk).add(k);
     if (node.type === 'dir' && !this.children.has(k)) this.children.set(k, new Set());
@@ -118,11 +141,16 @@ class IndexStore {
 
   changed() {
     this.rev++;
-    clearTimeout(this._saveTimer);
     // Routine saves are asynchronous: a large index written with writeFileSync blocked the main
     // thread (and with it the WebDAV server that Explorer waits on) every 500 ms of activity.
-    this._saveTimer = setTimeout(() => { this._saveTimer = null; this.saveAsync(); }, 500);
+    // A running timer is left alone: restarting it on every change meant that nothing was saved
+    // for as long as files kept coming. Big indexes are saved less often, at most 5 s late.
+    if (!this._saveTimer) this._agendarGravacao(Math.min(5000, 500 + this.nodes.size / 20));
     if (this.onChange) this.onChange();
+  }
+
+  _agendarGravacao(ms) {
+    this._saveTimer = setTimeout(() => { this._saveTimer = null; this.saveAsync(); }, ms);
   }
 
   /**
@@ -210,7 +238,7 @@ class IndexStore {
     if (old && old.type === 'dir') throw Object.assign(new Error('It is a folder'), { code: 'EISDIR' });
     const now = Date.now();
     const node = { path: old ? old.path : n, type: 'file', size, parts, mtime: mtime || now, ctime: old ? old.ctime : now };
-    if (old) this.nodes.set(keyOf(n), node); else this._insert(node);
+    this._insert(node);
     this._clearTomb(keyOf(n));
     this.changed();
     return old ? old.parts || [] : [];
@@ -228,7 +256,8 @@ class IndexStore {
       const nd = this.nodes.get(key);
       if (!nd) return;
       if (nd.type === 'dir') for (const c of [...(this.children.get(key) || [])]) walk(c);
-      else removed.push(...(nd.parts || []));
+      else for (const pt of nd.parts || []) removed.push(pt);
+      this._contar(nd, -1);
       this.nodes.delete(key);
       this.children.delete(key);
       this._tomb(key, now);
@@ -268,7 +297,7 @@ class IndexStore {
     const srcPath = src.path;
     // remove da árvore
     const now = Date.now();
-    for (const nd of items) { const k = keyOf(nd.path); this.nodes.delete(k); this.children.delete(k); this._tomb(k, now); }
+    for (const nd of items) { const k = keyOf(nd.path); this._contar(nd, -1); this.nodes.delete(k); this.children.delete(k); this._tomb(k, now); }
     this.children.get(keyOf(parentOf(srcPath)))?.delete(srcKey);
     // reinsere com novo caminho (pais antes dos filhos)
     for (const nd of items) {
@@ -307,23 +336,17 @@ class IndexStore {
     return removed;
   }
 
-  /** Mensagens ainda usadas por algum arquivo (cópias compartilham mensagens). Conjunto de tagParte. */
-  usedTags() {
-    const s = new Set();
-    for (const n of this.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) s.add(tagParte(pt));
-    return s;
+  /** True while some file uses the message of this part (copies share messages). */
+  emUso(pt) { return this._usos.has(tagParte(pt)); }
+
+  /** Replaces one part of a file in place (its message moved to another channel). */
+  trocarParte(node, i, parte) {
+    this._usar(node.parts[i], -1);
+    node.parts[i] = parte;
+    this._usar(parte, 1);
   }
 
-  stats() {
-    if (this._stats && this._stats.rev === this.rev) return { ...this._stats.value };
-    let files = 0, dirs = 0, bytes = 0;
-    for (const n of this.nodes.values()) {
-      if (n.type === 'file') { files++; bytes += n.size || 0; } else dirs++;
-    }
-    const value = { files, dirs: dirs - 1, bytes };
-    this._stats = { rev: this.rev, value };
-    return { ...value };
-  }
+  stats() { return { ...this._total }; }
 }
 
 module.exports = { IndexStore, norm, keyOf, parentOf, baseOf, tagParte };

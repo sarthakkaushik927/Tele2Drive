@@ -2,7 +2,7 @@ import React, { memo, useLayoutEffect, useRef, useState } from 'react';
 import { logado, mudar, useLoja, type Tela } from '../store';
 import { cx } from '../util';
 
-const TELAS: [Tela, string][] = [['unidade', 'Drive'], ['sync', 'Sync'], ['opcoes', 'Options'], ['registro', 'Log'], ['atualizacoes', 'Updates']];
+const TELAS: [Tela, string][] = [['unidade', 'Drive'], ['sync', 'Sync'], ['opcoes', 'Settings'], ['registro', 'Log'], ['atualizacoes', 'Updates']];
 
 function Aparencia() {
   const [tema, setTema] = useState(() => localStorage.getItem('tele2drive-theme') ?? 'system');

@@ -1,6 +1,6 @@
 // Loads the real React renderer in a hidden window (stub preload, no engine) and checks the
 // behaviour that moved from the old imperative controller into typed components:
-// navigation, transfers, the letter picker, folders, chats, options, toasts, the log, and that
+// navigation, transfers, the letter picker, folders, chats, settings, storage, connections, toasts, the log, and that
 // pushed engine states are coalesced per frame and ignored while the window is hidden.
 // Run: node build/verify-renderer.js
 'use strict';
@@ -134,72 +134,139 @@ const PROBE = `(async () => {
   await espera(150);
   out.sync.notReloaded = chamadas('conversas').length;
 
-  // 7) options: loaded when the tab opens, saved with the edited values
+  // 7) settings: one section at a time, loaded when the tab opens, each Save sends its own fields
+  const secao = async (nome) => { document.querySelector('.secao[data-secao=' + nome + ']').click(); await espera(60); };
+  const abertas = () => [...document.querySelectorAll('.secao-corpo')].filter((x) => !x.classList.contains('oculto')).map((x) => x.id);
+  const enviado = () => (chamadas('salvarOpcoes').at(-1) || { args: [{}] }).args[0];
   window.api.__setResposta('opcoes', { ok: true, data: { autoMount: true, autoStart: false, platform: 'win32', cacheSizeGB: 10,
-    volumeLabel: 'MyDrive', modoEnvio: 'direto', cachePreviasMB: 300, pastaCache: 'D:/cache' } });
+    volumeLabel: 'MyDrive', modoEnvio: 'direto', cachePreviasMB: 300, pastaCache: 'D:/cache', apagarAposEnvio: true } });
   window.api.__limparChamadas();
-  window.api.__setResposta('proxy', { ok: true, data: { type: 'socks5', host: '1.2.3.4', port: 1080, username: 'bob', temSegredo: true, descricao: 'SOCKS5 proxy 1.2.3.4:1080 (with login)' } });
   nav('opcoes');
   await espera(200);
-  out.options = {
+  out.settings = {
     screen: vis('telaOpcoes'), loaded: chamadas('opcoes').length,
+    sections: [...document.querySelectorAll('.secao')].map((b) => b.textContent), open: abertas(),
     label: el('optVolumeLabel').value, autoMount: el('optAutoMount').checked,
-    cacheHidden: !vis('lblCache'), previas: el('optPrevias').value,
-    folder: el('infoPastaCache').textContent,
   };
   digitar('optVolumeLabel', 'Renamed');
+  await secao('envios');
+  out.settings.switched = abertas();
+  out.settings.current = document.querySelector('.secao[aria-current]').dataset.secao;
+  out.settings.cacheHidden = !vis('lblCache');
+  out.settings.deleteCopyOn = el('optApagarAposEnvio').checked;
   document.querySelector('input[name=modoEnvio][value=cache]').click();
+  el('optApagarAposEnvio').click();
   await espera(50);
-  out.options.cacheShown = vis('lblCache');
+  out.settings.cacheShown = vis('lblCache');
   digitar('optCache', '20');
-  el('btPastaPadrao').click();
-  await espera(50);
-  out.options.folderPending = el('infoPastaCache').textContent;
   el('btSalvarOpc').click();
   await espera(200);
-  const opc = (chamadas('salvarOpcoes')[0] || { args: [{}] }).args[0];
-  out.options.saved = { volumeLabel: opc.volumeLabel, modoEnvio: opc.modoEnvio, cacheSizeGB: opc.cacheSizeGB, cachePreviasMB: opc.cachePreviasMB, pastaCache: opc.pastaCache, autoMount: opc.autoMount };
-  out.options.reloaded = chamadas('opcoes').length;
-  out.options.noThumbnails = !('miniaturas' in opc) && !document.querySelector('#optMiniaturas, #infoMiniaturas');
+  out.settings.savedUploads = enviado();
+  await secao('geral');
+  out.settings.otherEditKept = el('optVolumeLabel').value;   // saving Uploads must not drop it
+  el('btSalvarGeral').click();
+  await espera(200);
+  out.settings.savedGeneral = enviado();
+  out.settings.noThumbnails = !document.querySelector('#optMiniaturas, #infoMiniaturas');
 
-  // 7b) proxy card (#10/#11): loaded with the options, secrets only in password inputs
-  out.proxy = {
-    loaded: chamadas('proxy').length > 0, type: el('proxyTipo').value, host: el('proxyHost').value, port: el('proxyPorta').value,
-    user: el('proxyUsuario').value, socks: vis('proxySocks'), mtprotoHidden: !vis('proxyMtproto'),
-    keepsSecret: el('proxySenha').placeholder.includes('leave empty'), now: el('proxyAtual').textContent,
-    fakeTlsNote: el('proxyMtproto').textContent.includes('FakeTLS'),
+  // 7b) storage: usage per category, clearing one or all, uploads in the queue are kept
+  const GB = 1024 ** 3;
+  const uso = { upload: { bytes: 2 * GB, arquivos: 5, pendentes: 2, pendentesBytes: GB }, previas: { bytes: GB, arquivos: 1 }, temporarios: { bytes: 0, arquivos: 0 }, atualizacoes: { bytes: GB, arquivos: 2 }, total: 4 * GB };
+  const usoDepois = { ...uso, upload: { bytes: GB, arquivos: 2, pendentes: 2, pendentesBytes: GB }, previas: { bytes: 0, arquivos: 0 }, atualizacoes: { bytes: 0, arquivos: 0 }, total: GB };
+  window.api.__setResposta('usoCache', { ok: true, data: uso });
+  await secao('armazenamento');
+  await espera();
+  const cat = (n) => document.querySelector('[data-uso=' + n + ']');
+  out.storage = {
+    total: el('usoTotal').textContent, rows: [...document.querySelectorAll('#usoLista .uso-valor')].map((x) => x.textContent),
+    share: cat('upload').querySelector('.barra i').style.width, emptyDisabled: cat('temporarios').querySelector('button').disabled,
+    pending: vis('usoPendentes') && el('usoPendentes').textContent, previas: el('optPrevias').value, folder: el('infoPastaCache').textContent,
   };
-  window.api.__setResposta('lerLinkProxy', { ok: true, data: { type: 'mtproto', host: 'p.example', port: 443, secret: 'dd00ff' } });
+  window.api.__setResposta('limparCaches', { ok: true, data: { liberados: GB, pendentes: 0, uso } });
+  cat('previas').querySelector('button').click();
+  await espera();
+  out.storage.oneSent = chamadas('limparCaches')[0].args[0];
+  let pergunta = '';
+  window.confirm = (m) => { pergunta = m; return false; };
+  el('btLimparTudo').click();
+  await espera();
+  out.storage.cancelled = chamadas('limparCaches').length === 1;
+  out.storage.askKeepsPending = pergunta.includes('2 files waiting to upload will be kept');
+  window.confirm = () => true;
+  window.api.__setResposta('limparCaches', { ok: true, data: { liberados: 3 * GB, pendentes: 2, uso: usoDepois, atualizacaoEmUso: true } });
+  el('btLimparTudo').click();
+  await espera();
+  Object.assign(out.storage, { allSent: chamadas('limparCaches')[1].args[0], freed: el('usoResultado').textContent, totalAfter: el('usoTotal').textContent });
+  window.api.__setResposta('limparCaches', { ok: false, error: 'Disk busy' });
+  el('btLimparTudo').click();
+  await espera();
+  out.storage.failure = { toast: el('toast').textContent, noFreed: el('usoResultado').textContent === '', enabled: !el('btLimparTudo').disabled };
+  el('btPastaPadrao').click();
+  await espera(50);
+  out.storage.folderPending = el('infoPastaCache').textContent;
+  el('btSalvarArmazenamento').click();
+  await espera(200);
+  out.storage.saved = enviado();
+
+  // 7c) connections (#10/#11): add many links or one by hand, test, switch, remove; no secrets kept
+  const con = (id, extra) => ({ id, type: 'socks5', host: id + '.example', port: 1080, username: '', temSegredo: true, descricao: 'SOCKS5 proxy ' + id + '.example:1080', ativa: false, teste: null, ...extra });
+  const direta = { id: 'direta', type: 'none', host: '', port: 0, username: '', temSegredo: false, descricao: 'Direct connection', ativa: false, teste: null };
+  const conjunto = (ativa, ...ids) => ({ ativa, escolhida: true, lista: [direta, ...ids.map((i) => con(i))].map((x) => ({ ...x, ativa: x.id === ativa })) });
+  window.api.__setResposta('conexoes', { ok: true, data: conjunto('a', 'a') });
+  out.connection = { unmountedBefore: !el('formProxy') };
+  await secao('conexao');
+  await espera();
+  const linha = (id) => document.querySelector('[data-conexao=' + id + ']');
+  const acao = (id, a) => linha(id).querySelector('[data-acao=' + a + ']');
+  Object.assign(out.connection, {
+    rows: document.querySelectorAll('#listaConexoes .con').length, inUse: linha('a').textContent.includes('In use'),
+    activeLocked: acao('a', 'usar').disabled && acao('a', 'remover').disabled,
+    fakeTlsNote: el('proxyMtproto').textContent.includes('FakeTLS'),
+  });
   window.api.__limparChamadas();
-  el('proxyLink').value = 'tg://proxy?server=p.example&port=443&secret=dd00ff';
+  const links = 'tg://proxy?server=p.example&port=443&secret=dd00ff\\nnot a link';
+  window.api.__setResposta('adicionarConexoes', { ok: true, data: { ...conjunto('a', 'a', 'b'), adicionadas: 1, ignoradas: [{ linha: 'line 2', erro: 'Not a proxy link' }] } });
+  el('proxyLink').value = links;
   el('btProxyLink').click();
   await espera();
-  out.proxyLink = {
-    sent: (chamadas('lerLinkProxy')[0] || { args: [] }).args[0], type: el('proxyTipo').value, host: el('proxyHost').value,
-    port: el('proxyPorta').value, secret: el('proxySegredo').value, linkCleared: el('proxyLink').value === '', mtproto: vis('proxyMtproto'),
+  out.connectionAdd = {
+    sent: chamadas('adicionarConexoes')[0].args[0] === links, rows: document.querySelectorAll('#listaConexoes .con').length,
+    cleared: el('proxyLink').value === '', ignored: el('proxyIgnoradas').textContent,
   };
-  el('btTestarProxy').click();
-  await espera();
-  out.proxyLink.tested = (chamadas('testarProxy')[0] || { args: [] }).args[0];
-  window.api.__setResposta('salvarProxy', { ok: false, error: 'FakeTLS (ee) proxy secrets are not supported yet' });
-  el('btSalvarProxy').click();
-  await espera();
-  out.proxySaveError = { shown: vis('proxyErro'), text: el('proxyErro').textContent, secretKept: el('proxySegredo').value };
-  window.api.__setResposta('salvarProxy', { ok: true, data: { proxy: 'MTProto proxy p.example:443', reconectado: true } });
-  window.api.__limparChamadas();
-  el('btSalvarProxy').click();
-  await espera(200);
-  out.proxySaved = {
-    errorHidden: !vis('proxyErro'), secretCleared: el('proxySegredo').value === '', toast: el('toast').textContent,
-    reloaded: chamadas('proxy').length, noQrWhenSignedIn: chamadas('qrIniciar').length === 0,
-  };
-  digitar('proxyTipo', 'none');
+  digitar('proxyTipo', 'mtproto');
   await espera(50);
-  out.proxySaved.none = !vis('proxyMtproto') && !vis('proxySocks');
-  window.api.__limparChamadas();
+  out.connectionAdd.mtproto = vis('proxyMtproto') && !vis('proxySocks');
+  el('proxyHost').value = 'm.example'; el('proxyPorta').value = '443'; el('proxySegredo').value = 'ee00';
+  window.api.__setResposta('adicionarConexoes', { ok: false, error: 'FakeTLS (ee) proxy secrets are not supported yet' });
   el('btSalvarProxy').click();
   await espera();
-  out.proxySaved.direct = (chamadas('salvarProxy')[0] || { args: [] }).args[0];
+  out.connectionAdd.error = { shown: vis('proxyErro'), text: el('proxyErro').textContent, kept: el('proxySegredo').value };
+  window.api.__setResposta('adicionarConexoes', { ok: true, data: { ...conjunto('a', 'a', 'b', 'm'), adicionadas: 1, ignoradas: [] } });
+  el('btSalvarProxy').click();
+  await espera();
+  out.connectionAdd.manual = { sent: chamadas('adicionarConexoes').at(-1).args[0], secretCleared: el('proxySegredo').value === '', errorHidden: !vis('proxyErro') };
+  window.api.__setResposta('testarConexoes', { ok: true, data: conjunto('a', 'a', 'b', 'm') });
+  acao('b', 'testar').click();
+  await espera();
+  window.api.__setResposta('usarConexao', { ok: true, data: { proxy: 'x', reconectado: true } });
+  window.api.__setResposta('conexoes', { ok: true, data: conjunto('b', 'a', 'b', 'm') });
+  acao('b', 'usar').click();
+  await espera();
+  out.connectionUse = {
+    tested: chamadas('testarConexoes')[0].args[0], used: chamadas('usarConexao')[0].args[0], toast: el('toast').textContent,
+    inUse: linha('b').textContent.includes('In use'), noQrWhenSignedIn: chamadas('qrIniciar').length === 0,
+  };
+  window.api.__setResposta('removerConexao', { ok: true, data: conjunto('b', 'b', 'm') });
+  acao('a', 'remover').click();
+  await espera();
+  out.connectionUse.removed = chamadas('removerConexao')[0].args[0] === 'a' && !linha('a');
+  // progress of a running test arrives with the pushed states
+  const emTeste = conjunto('b', 'b', 'm');
+  emTeste.lista[1].teste = { estado: 'testando', em: 1 };
+  window.api.__emitirEstado({ ...base, conexoes: emTeste });
+  await espera(400);
+  out.connectionUse.progress = { row: linha('b').querySelector('.tag').textContent, allDisabled: el('btTestarProxy').disabled };
+  await secao('cifra');
 
   // 8) encryption card follows the engine state; #12 plaintext-cache warning while on
   render({ ...base, cifra: { ligado: false, existe: false, desbloqueada: false, precisaSenha: false } });
@@ -218,19 +285,15 @@ const PROBE = `(async () => {
   // 10) signing out returns to the login screen and hides the nav
   render({ ...base, status: 'desconectado', user: null });
   out.signedOut = { login: vis('telaLogin'), navHidden: document.querySelector('nav').classList.contains('oculto'), logHidden: !vis('telaRegistro') };
-  // connection settings are reachable before login, and the form exists once (Options unmounted it)
-  out.loginProxy = { entry: vis('passoConexao'), closed: !el('formProxy') };
+  // the connection manager is reachable before login, and exists once (Settings unmounted it)
+  out.loginProxy = { entry: vis('linhaConexao'), closed: !el('formProxy') };
   el('btConexao').click();
   await espera();
-  out.loginProxy.open = !!el('formProxy') && document.querySelectorAll('#proxyTipo').length === 1 && !!el('formProxy').closest('#telaLogin');
-  render({ ...base, status: 'desconectado', user: null, hasApi: false });
-  out.loginProxy.onKeyStep = vis('passoChave') && vis('passoConexao');
-  // saving while a QR login waits restarts the QR through the new connection
-  render({ ...base, status: 'aguardando-qr', user: null, qr: { dataUrl: 'data:image/png;base64,AA==' } });
-  window.api.__limparChamadas();
-  el('btSalvarProxy').click();
-  await espera(200);
-  out.loginProxy.qrRestarted = chamadas('qrIniciar').length;
+  out.loginProxy.open = document.querySelectorAll('#proxyTipo').length === 1 && !!el('formProxy').closest('#telaLogin');
+  // signing in while it is open closes it for the next sign-out
+  render({ ...base });
+  render({ ...base, status: 'desconectado', user: null });
+  out.loginProxy.closedAfterLogin = !el('formProxy');
   return out;
 })().catch((e) => ({ erro: String((e && e.stack) || e) }))`;
 
@@ -248,23 +311,35 @@ withAppPage(async (page) => {
       oldTag: 'out of the drive', filtered: ['News channel'], savedAllOff: true, broughtBack: 'b',
       schedule: { timeVisible: true, intervalHidden: true }, scheduleKept: 'horario', notReloaded: 1,
     },
-    options: {
-      screen: true, loaded: 1, label: 'MyDrive', autoMount: true, cacheHidden: true, previas: '300', folder: 'D:/cache',
-      cacheShown: true, folderPending: 'Default folder (click Save)',
-      saved: { volumeLabel: 'Renamed', modoEnvio: 'cache', cacheSizeGB: 20, cachePreviasMB: 300, pastaCache: '', autoMount: true },
-      reloaded: 2, noThumbnails: true,
+    settings: {
+      screen: true, loaded: 1, sections: ['General', 'Connection', 'Uploads', 'Storage & cache', 'Encryption', 'Account & key'], open: ['secao-geral'],
+      label: 'MyDrive', autoMount: true, switched: ['secao-envios'], current: 'envios', cacheHidden: true, deleteCopyOn: true, cacheShown: true,
+      savedUploads: { modoEnvio: 'cache', cacheSizeGB: 20, apagarAposEnvio: false }, otherEditKept: 'Renamed',
+      savedGeneral: { autoMount: true, autoStart: false, volumeLabel: 'Renamed' }, noThumbnails: true,
     },
-    proxy: { loaded: true, type: 'socks5', host: '1.2.3.4', port: '1080', user: 'bob', socks: true, mtprotoHidden: true, keepsSecret: true, now: 'Now: SOCKS5 proxy 1.2.3.4:1080 (with login)', fakeTlsNote: true },
-    proxyLink: { sent: 'tg://proxy?server=p.example&port=443&secret=dd00ff', type: 'mtproto', host: 'p.example', port: '443', secret: 'dd00ff', linkCleared: true, mtproto: true,
-      tested: { type: 'mtproto', host: 'p.example', port: 443, secret: 'dd00ff' } },
-    proxySaveError: { shown: true, text: 'FakeTLS (ee) proxy secrets are not supported yet', secretKept: 'dd00ff' },
-    proxySaved: { errorHidden: true, secretCleared: true, toast: 'Connection settings saved: MTProto proxy p.example:443. Reconnected.', reloaded: 1, noQrWhenSignedIn: true, none: true, direct: { type: 'none' } },
+    storage: {
+      total: '4.0 GB', rows: ['2.0 GB5 files', '1.0 GB1 file', '0 B0 files', '1.0 GB2 files'], share: '50%', emptyDisabled: true,
+      pending: '2 files (1.0 GB) waiting to upload. They stay on this computer until Telegram has them.', previas: '300', folder: 'D:/cache',
+      oneSent: { previas: true }, cancelled: true, askKeepsPending: true, allSent: { upload: true, previas: true, temporarios: true, atualizacoes: true },
+      freed: 'Freed 3.0 GB. 2 files waiting to upload were kept. The update being downloaded was kept.', totalAfter: '1.0 GB',
+      failure: { toast: 'Disk busy', noFreed: true, enabled: true }, folderPending: 'Default folder (click Save)', saved: { cachePreviasMB: 300, pastaCache: '' },
+    },
+    connection: { unmountedBefore: true, rows: 2, inUse: true, activeLocked: true, fakeTlsNote: true },
+    connectionAdd: {
+      sent: true, rows: 3, cleared: true, ignored: '1 line was not addedline 2: Not a proxy link', mtproto: true,
+      error: { shown: true, text: 'FakeTLS (ee) proxy secrets are not supported yet', kept: 'ee00' },
+      manual: { sent: { type: 'mtproto', host: 'm.example', port: 443, secret: 'ee00' }, secretCleared: true, errorHidden: true },
+    },
+    connectionUse: {
+      tested: ['b'], used: 'b', toast: 'Now using: SOCKS5 proxy b.example:1080. Reconnected.', inUse: true, noQrWhenSignedIn: true, removed: true,
+      progress: { row: 'Testing…', allDisabled: true },
+    },
     cifraNew: { newShown: true, note: true, warnHidden: true },
     cifraOff: { warnHidden: true },
     cifra: { warn: true, active: true, newHidden: true, checked: true, status: true },
     log: { screen: true, text: 'line one\nline two' },
     signedOut: { login: true, navHidden: true, logHidden: true },
-    loginProxy: { entry: true, closed: true, open: true, onKeyStep: true, qrRestarted: 1 },
+    loginProxy: { entry: true, closed: true, open: true, closedAfterLogin: true },
   };
 
   let falhas = 0;

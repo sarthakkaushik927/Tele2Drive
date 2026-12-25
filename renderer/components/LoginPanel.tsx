@@ -1,9 +1,9 @@
 import React, { memo, useRef, useState } from 'react';
 import { api } from '../api';
-import { salvarChaveApi } from '../actions';
-import { aplicarEstado, chamar, ler, mudar, mudarUi, pedirQrDeNovo, recarregarEstado, toast, useLoja, type Aba } from '../store';
+import { salvarChaveApi, trocarConexao } from '../actions';
+import { aplicarEstado, chamar, ler, mudar, mudarUi, noPassoConexao, pedirQrDeNovo, recarregarEstado, toast, useLoja, type Aba } from '../store';
 import { cx, focarDepois, normalizaTelefone, useAcao } from '../util';
-import { ConexaoLogin } from './ProxyCard';
+import { PassoConexao } from './ConnectionManager';
 
 const BETA = <div className="aviso beta">⚠️ <b>Beta version.</b> TeleDrive is still being tested: only use it with files you have a copy of somewhere else. Don't put your only personal or important files here for now.</div>;
 export { BETA };
@@ -122,13 +122,18 @@ export const LoginPanel = memo(function LoginPanel({ visivel }: { visivel: boole
       qr: s?.qr?.dataUrl ?? null,
       aba: l.aba,
       editando: l.editandoChave,
+      passo: noPassoConexao(l),
+      escolhida: s?.conexaoEscolhida !== false,
+      conexao: s?.conexoes?.lista?.find((c) => c.ativa) ?? null,
     };
   });
-  const semChave = v.temEstado && !v.hasApi;
+  // Step 1 (connection) owns the screen before the app key and the QR/phone login.
+  const semChave = v.temEstado && !v.hasApi && !v.passo;
   // The key form owns the screen when there is no key yet (first run of the public build) or when
   // the user asked to change it from the login screen.
-  const formChave = semChave || v.editando;
-  const inicio = !v.temEstado || v.status === 'desconectado' || v.status === 'aguardando-qr';
+  const formChave = !v.passo && (semChave || v.editando);
+  const inicio = !v.passo && (!v.temEstado || v.status === 'desconectado' || v.status === 'aguardando-qr');
+  const podeTrocarConexao = !v.passo && (inicio || v.status === 'reconectando');
 
   const trocarAba = (aba: Aba) => {
     if (aba === 'tel') { void api.qrCancelar(); focarDepois(document.getElementById('tel')); }
@@ -140,12 +145,14 @@ export const LoginPanel = memo(function LoginPanel({ visivel }: { visivel: boole
 
   return (
     <section id="telaLogin" className={cx('tela', semChave && 'modo-chave', !visivel && 'oculto')}>
-      <h1>Sign in to <span className="neon">Telegram</span></h1>
-      <p className="sub">After signing in, TeleDrive reconnects to your existing storage channel or creates one, then mounts the drive.</p>
-      {BETA}
+      <h1>{v.passo ? 'Choose your connection' : <>Sign in to <span className="neon">Telegram</span></>}</h1>
+      <p className="sub">{v.passo
+        ? 'Test how this computer reaches Telegram, then pick the connection to sign in with. If Telegram is blocked or slow on your network, add a proxy.'
+        : 'After signing in, TeleDrive reconnects to your existing storage channel or creates one, then mounts the drive.'}</p>
+      {v.passo ? visivel && <PassoConexao podeVoltar={v.escolhida} /> : BETA}
       <p className={cx('erro-inline', !semChave && 'oculto')} id="semChave">This copy has no Telegram app key yet. Enter your own api_id and api_hash below to be able to sign in.</p>
       <CartaoChave visivel={formChave} editando={v.editando} />
-      <div className={cx('cartao', v.status !== 'reconectando' && 'oculto')} id="passoReconectando">
+      <div className={cx('cartao', (v.passo || v.status !== 'reconectando') && 'oculto')} id="passoReconectando">
         <h2>Signing in to your account...</h2>
         <p className="dica" id="dicaReconectando">{v.semRede ? 'No internet, or Telegram did not answer. Retrying on its own... (your login is still saved)' : 'Using your saved login. No need to scan again.'}</p>
         <div className="barra"><i className="anda"></i></div>
@@ -167,8 +174,11 @@ export const LoginPanel = memo(function LoginPanel({ visivel }: { visivel: boole
         </ol>
       </div>
       <CartaoTelefone visivel={!formChave && inicio && v.aba === 'tel'} />
-      {visivel && <ConexaoLogin />}
-      <div className={cx('acoes', !(v.publico && !formChave) && 'oculto')} id="linhaTrocarChave"><button className="sec" id="btTrocarChave" onClick={trocarChave}>Change app key</button></div>
+      <div className={cx('linha-conexao', !podeTrocarConexao && 'oculto')} id="linhaConexao">
+        <span className="dica">Connection: <b id="conexaoAtual">{!v.conexao || v.conexao.type === 'none' ? 'Direct (no proxy)' : v.conexao.descricao}</b></span>
+        <button className="sec" id="btConexao" onClick={trocarConexao}>Change</button>
+      </div>
+      <div className={cx('acoes', !(v.publico && !formChave && !v.passo) && 'oculto')} id="linhaTrocarChave"><button className="sec" id="btTrocarChave" onClick={trocarChave}>Change app key</button></div>
     </section>
   );
 });

@@ -75,8 +75,8 @@ executar('proxy engine', async () => {
     assert.equal(conexoes.at(-1), e.tg, 'new client connected');
     assert.deepEqual(gravado.proxy, { type: 'socks5', host: '127.0.0.1', port: 1080, username: 'alice' });
     assert.equal(gravado.proxySecret, 's3cret-pw');
-    const semSegredo = JSON.stringify({ ...gravado, proxySecret: undefined });
-    assert.ok(!semSegredo.includes('s3cret-pw'), 'password stored only under proxySecret');
+    const semSegredo = JSON.stringify({ ...gravado, proxySecret: undefined, conexoesSalvas: undefined });
+    assert.ok(!semSegredo.includes('s3cret-pw'), 'password stored only under the keys that main.js encrypts');
     const info = e.state().proxy;
     assert.deepEqual(info, { type: 'socks5', host: '127.0.0.1', port: 1080, username: 'alice', temSegredo: true, descricao: 'SOCKS5 proxy 127.0.0.1:1080 (with login)' });
     assert.ok(!JSON.stringify(e.state()).includes('s3cret-pw'), 'state() never carries the password');

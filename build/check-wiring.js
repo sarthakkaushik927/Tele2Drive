@@ -37,6 +37,9 @@ console.log('ids looked up      :', used.size);
 console.log('missing in markup  :', missing.length ? missing.join(', ') : '(none)');
 console.log('preload channels   :', canaisPreload.length, semTipo.length ? `(untyped: ${semTipo.join(', ')})` : '(all typed in renderer/api.ts)');
 
+// Connection manager and cache tools: each channel needs a handler, a bridge, a stub and an engine method.
+const canaisConexaoECache = ['conexoes', 'adicionarConexoes', 'removerConexao', 'testarConexoes', 'usarConexao', 'usoCache', 'limparCaches'];
+
 const checks = {
   'engine.apiKeySource': /apiKeySource\(\)\s*\{/.test(engine),
   'engine.setApiKey': /async setApiKey\(/.test(engine),
@@ -50,6 +53,9 @@ const checks = {
     .every((k) => preload.includes(k)),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),
+  'connection and cache channels wired': canaisConexaoECache.every((k) => main.includes(`ipcMain.handle('${k}'`)
+    && new RegExp(`^\\s+${k}:`, 'm').test(preload) && stub.includes(`'${k}'`)),
+  'engine implements connection and cache channels': canaisConexaoECache.every((k) => new RegExp(`^\\s+(?:async )?${k}\\(`, 'm').test(engine)),
   'update link restricted': /shell\.openExternal\(`https:\/\/github\.com\/\$\{atualizacao\.REPO\}\/releases\/latest`\)/.test(main),
   'no youtube link': !/youtube|YT_URL|abrirLink/i.test(main + js + html),
   'imperative controller removed': !fs.existsSync(path.join(rendererDir, 'controller.js')),
