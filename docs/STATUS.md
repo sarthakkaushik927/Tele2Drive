@@ -41,7 +41,7 @@ On 2026-12-28:
 - The same checks passed with a signed-in account on live Telegram, running from source on Windows: a 48 MB upload paused at 9.5 MB, resumed and finished; a 24 MB upload was held by Pause all and then cancelled; a download paused at 12 MB and resumed with a matching SHA-256. The test files were removed from Telegram. Files went through the local server directly, without a mounted drive.
 - The packaged public app (unpacked build) passed on a real WinFsp mount with live Telegram and the Explorer copy engine: a 60 MB upload and a download were paused and resumed with a matching SHA-256, the drive kept answering while each was paused, a cancelled download ended the copy with an I/O device error, and a cancelled upload was not sent again. Cancelling an upload whose file is open in another program is refused with a message and the upload is kept.
 - `test/test-drive.ts` passed on the real WinFsp mount with simulated storage.
-- Every suite of `test:ci` and `test:ui` passed locally. Not verified: pauses longer than the two-hour rclone timeout.
+- Every suite of `test:ci` and `test:ui` passed locally. Not verified: pauses longer than the two-hour rclone timeout. That test was started and stopped after about five minutes at the owner's request.
 
 On 2026-12-25:
 
