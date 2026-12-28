@@ -4,10 +4,11 @@
 import { assert, executar, sleep } from './helpers.js';
 import fs from 'node:fs';
 import os from 'node:os';
+import net from 'node:net';
 import path from 'node:path';
 import cp, { spawn } from 'node:child_process';
 import { Engine } from '../src/engine.js';
-import { Mounter, killStaleRclone, runCmd } from '../src/mount.js';
+import { Mounter, killStaleRclone, runCmd, limparConfigsRclone } from '../src/mount.js';
 
 const nunca = () => new Promise<never>(() => {});
 const vivo = (pid?: number) => { assert.ok(pid); try { process.kill(pid, 0); return true; } catch (e: unknown) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
@@ -28,6 +29,28 @@ function arvore() {
 }
 
 executar('shutdown', async () => {
+  // Config folders left by a crash go away; one of a running TeleDrive and unknown contents stay.
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't2d-conf-'));
+    const srv = net.createServer(), outro = net.createServer();
+    const abrir = (s: net.Server) => new Promise<number>((r) => s.listen(0, '127.0.0.1', () => r((s.address() as net.AddressInfo).port)));
+    try {
+      const viva = await abrir(srv), morta = await abrir(outro);
+      await new Promise((r) => outro.close(r));
+      const criar = (nome: string, port: number, extra?: string) => {
+        fs.mkdirSync(path.join(dir, nome));
+        fs.writeFileSync(path.join(dir, nome, 'rclone.conf'), `[x]\ntype = webdav\nurl = http://127.0.0.1:${port}/\nbearer_token = t\n`);
+        if (extra) fs.writeFileSync(path.join(dir, nome, extra), '');
+      };
+      criar('tele2drive-rclone-dead', morta); criar('tele2drive-rclone-live', viva);
+      criar('tele2drive-rclone-more', morta, 'other.txt'); criar('something-else', morta);
+      fs.mkdirSync(path.join(dir, 'tele2drive-rclone-new'));
+      assert.strictEqual(await limparConfigsRclone(dir), 1);
+      assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['something-else', 'tele2drive-rclone-live', 'tele2drive-rclone-more', 'tele2drive-rclone-new']);
+      console.log('OK: leftover rclone config folders');
+    } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+
   // Closing before signing in must not replace the saved index with an empty one, and an empty
   // file left by an older version is not trusted.
   {

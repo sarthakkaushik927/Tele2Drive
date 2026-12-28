@@ -5,6 +5,7 @@
 const { spawn, execFile, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const net = require('net');
 const os = require('os');
 const crypto = require('crypto');
 const isWindows = process.platform === 'win32';
@@ -242,6 +243,36 @@ async function limparCacheAntigo(cacheDir, manter) {
   return r;
 }
 
+const PREFIXO_CONFIG = 'tele2drive-rclone-';
+const portaAberta = (port) => new Promise((resolve) => {
+  const s = net.connect({ host: '127.0.0.1', port });
+  const fim = (v) => { s.destroy(); resolve(v); };
+  s.setTimeout(2000, () => fim(true)); // no answer proves nothing: keep the folder
+  s.once('connect', () => fim(true));
+  s.once('error', (e) => fim(e.code !== 'ECONNREFUSED'));
+});
+
+/**
+ * Deletes the private rclone config folders that a crash or a forced kill left in the temp folder.
+ * One whose local server still answers belongs to another running TeleDrive and is kept.
+ * Returns how many were deleted.
+ */
+async function limparConfigsRclone(dir = os.tmpdir()) {
+  let n = 0;
+  for (const e of await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    if (!e.isDirectory() || !e.name.startsWith(PREFIXO_CONFIG)) continue;
+    const pasta = path.join(dir, e.name);
+    try {
+      if ((await fs.promises.readdir(pasta)).join() !== 'rclone.conf') continue;
+      const m = /^url = http:\/\/127\.0\.0\.1:(\d{1,5})\/$/m.exec(await fs.promises.readFile(path.join(pasta, 'rclone.conf'), 'utf8'));
+      if (!m || Number(m[1]) > 65535 || await portaAberta(Number(m[1]))) continue;
+      await fs.promises.rm(pasta, { recursive: true, force: true });
+      n++;
+    } catch {}
+  }
+  return n;
+}
+
 class Mounter {
   constructor({ rclonePath, cacheDir, log, pidFile }) {
     this.rclonePath = rclonePath;
@@ -313,7 +344,7 @@ class Mounter {
     // and tokens, while a different Telegram user or channel gets a different cache.
     // pacer_min_sleep: rclone's default spaces requests 10 ms apart to be kind to remote
     // servers. This one is local, and thousands of small files mean thousands of requests.
-    const configDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'tele2drive-rclone-'));
+    const configDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), PREFIXO_CONFIG));
     const configPath = path.join(configDir, 'rclone.conf');
     const cleanupConfig = () => fs.promises.rm(configDir, { recursive: true, force: true }).catch(() => {});
     try {
@@ -454,4 +485,4 @@ class Mounter {
   }
 }
 
-module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, mountPath, cacheRemoteName, normalizeVolumeLabel, killTree, killTreeSync, killStaleRclone, runCmd, descendants, fuseUnmountCommands, forceUnmount, fuseProblem, rcloneMountError };
+module.exports = { Mounter, limparConfigsRclone, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, mountPath, cacheRemoteName, normalizeVolumeLabel, killTree, killTreeSync, killStaleRclone, runCmd, descendants, fuseUnmountCommands, forceUnmount, fuseProblem, rcloneMountError };

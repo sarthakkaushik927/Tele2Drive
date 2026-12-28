@@ -7,7 +7,7 @@ const { Engine } = require('./src/engine');
 const { validarChave } = require('./src/telegram');
 const { parseProxyLink } = require('./src/proxy');
 const { spawn } = require('child_process');
-const { winfspInstalled, mountPath, normalizeVolumeLabel, killStaleRclone } = require('./src/mount');
+const { winfspInstalled, mountPath, normalizeVolumeLabel, killStaleRclone, limparConfigsRclone } = require('./src/mount');
 const atualizacao = require('./src/atualizacao');
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
@@ -315,6 +315,7 @@ app.whenReady().then(async () => {
   // An rclone left over from a crash keeps the old drive letter mounted with a dead backend,
   // which makes Explorer hang on that drive. Clear it before anything else.
   await killStaleRclone(path.join(dataDir, 'rclone.pid'), { log: (l) => engine.log(l) }).catch(() => {});
+  void limparConfigsRclone();
   engine.refreshLetters();
 
   // reconecta sozinho e monta se estava configurado
