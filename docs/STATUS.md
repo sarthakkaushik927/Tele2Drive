@@ -81,6 +81,7 @@ All Telegram traffic in these tests is simulated. Not yet verified:
 
 ## TODO
 
+- Add a **Report a problem** button. Save the cause of a crash locally, offer a report at the next start, let the user read it first, and open a prefilled GitHub issue that the user submits. Remove phone numbers, names and file names from it, and never send anything without asking.
 - TypeScript test migration completed: all 16 regression/integration suites now use `.ts` entry points, typed fixtures and the shared test runner. Commit `d51c1d1` passed the full `corepack pnpm test:ci` suite locally with strict typechecking and all sixteen tests. The real WinFsp integration was also verified through the TSX entry point.
 - Node-side migration started with `src/proxy.ts`, `src/atualizacao.ts` and `src/cifra.ts`. Strict typechecking, the app build, direct CommonJS module-loading checks and the full regression suite pass locally. The build commands now compile the source modules and renderer, and public package verification checks for the compiled modules. Remaining Node modules, Electron main/preload and build helpers are pending.
 
