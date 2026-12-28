@@ -52,6 +52,7 @@
         <li><a href="#drive">Using the drive</a></li>
         <li><a href="#upload-modes">Upload modes and cache</a></li>
         <li><a href="#large-files">Large files</a></li>
+        <li><a href="#transfers">Pause, resume and cancel</a></li>
         <li><a href="#folders">Folders and channels</a></li>
         <li><a href="#sync">Chat sync</a></li>
         <li><a href="#encryption">Encryption</a></li>
@@ -162,6 +163,17 @@ chmod +x Tele2Drive-Public-Linux.AppImage
         <h2>Large files</h2>
         <p>Files over 256 MiB are split into segments and sent in 512 KiB chunks over several Telegram connections at once. A file appears in the index only when all its segments have finished uploading, so a half-uploaded file never looks complete.</p>
         <p>Speed still depends on your connection and Telegram's limits.</p>
+      </section>
+
+      <section id="transfers">
+        <h2>Pause, resume and cancel transfers</h2>
+        <p>The <strong>Drive</strong> screen lists every upload and download. Pause, resume or cancel each one there.</p>
+        <ul>
+          <li><strong>Pause all</strong> stops every transfer at once. The tray menu has the same control. Pauses last until you resume or quit TeleDrive.</li>
+          <li>Cancelling an upload removes that new file from the drive. If it was replacing an older version, the older version stays on Telegram.</li>
+          <li>If another program still has the file open, close it before cancelling the upload.</li>
+          <li>Cancelling a download makes File Explorer report an error for that copy. The file on Telegram isn't affected.</li>
+        </ul>
       </section>
 
       <section id="folders">

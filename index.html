@@ -24,7 +24,7 @@
   <meta property="og:image:alt" content="TeleDrive app showing a mounted Telegram drive with uploads in progress">
   <meta name="twitter:card" content="summary_large_image">
   <script type="application/ld+json">
-  {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TeleDrive","operatingSystem":"Windows 10, Windows 11, macOS, Linux","applicationCategory":"UtilitiesApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"url":"https://sarthakkaushik927.github.io/Tele2Drive/","downloadUrl":"https://github.com/sarthakkaushik927/Tele2Drive/releases/latest","image":"https://sarthakkaushik927.github.io/Tele2Drive/icon.png","screenshot":"https://sarthakkaushik927.github.io/Tele2Drive/img/drive-light.png"}
+  {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TeleDrive","alternateName":"Tele2Drive","description":"Free, open-source app that mounts a private Telegram channel as a drive letter in Windows File Explorer.","sameAs":"https://github.com/sarthakkaushik927/Tele2Drive","author":{"@type":"Person","name":"sarthakkaushik927","url":"https://github.com/sarthakkaushik927"},"operatingSystem":"Windows 10, Windows 11, macOS, Linux","applicationCategory":"UtilitiesApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"url":"https://sarthakkaushik927.github.io/Tele2Drive/","downloadUrl":"https://github.com/sarthakkaushik927/Tele2Drive/releases/latest","image":"https://sarthakkaushik927.github.io/Tele2Drive/icon.png","screenshot":"https://sarthakkaushik927.github.io/Tele2Drive/img/drive-light.png"}
   </script>
 </head>
 <body>
@@ -78,8 +78,8 @@
           </article>
           <article class="card">
             <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5m0 0-6 6m6-6 6 6"/><path d="M4 21h16"/></svg></span>
-            <h3>Large files</h3>
-            <p>Files over 256 MiB are split into segments and uploaded over pooled connections. Tests cover a 2 GiB copy, rebuilt byte for byte.</p>
+            <h3>Large files, under your control</h3>
+            <p>Pause, resume or cancel any transfer. Files over 256 MiB are split into segments and uploaded over pooled connections. Tests cover a 2 GiB copy, rebuilt byte for byte.</p>
           </article>
           <article class="card">
             <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
@@ -200,6 +200,21 @@
       </div>
     </section>
 
+    <section id="faq" class="band" aria-labelledby="faq-title">
+      <div class="wrap">
+        <div class="head">
+          <span class="eyebrow">Questions</span>
+          <h2 id="faq-title">Using Telegram as a drive</h2>
+        </div>
+        <details><summary>How do I mount Telegram as a drive on Windows?</summary><p>Install TeleDrive, add your free API ID and hash from my.telegram.org, sign in with a QR code or phone number, pick a drive letter and choose <strong>Mount</strong>. Your private channels then open as folders in File Explorer. The <a href="docs.html#install">install guide</a> covers each step.</p></details>
+        <details><summary>Is TeleDrive the same as the other apps called TeleDrive?</summary><p>No. Several unrelated projects use that name. This one is the <a href="https://github.com/sarthakkaushik927/Tele2Drive">Tele2Drive repository</a>, and it mounts Telegram as a real drive letter instead of showing files only inside its own window.</p></details>
+        <details><summary>Can I pause or cancel an upload?</summary><p>Yes. Pause, resume or cancel each upload and download from the Transfers list, or use <strong>Pause all</strong> there or in the tray menu.</p></details>
+        <details><summary>Can I upload files larger than 2 GB?</summary><p>Files over 256 MiB are split into segments, so one file can span several Telegram messages. A file appears as complete only after every segment has been uploaded.</p></details>
+        <details><summary>Can Telegram read my files?</summary><p>Encryption is off by default. Turn it on and new uploads are encrypted on your computer with AES-256 before they are sent. Files you uploaded earlier stay unencrypted.</p></details>
+        <details><summary>Is it free, and is the storage unlimited?</summary><p>TeleDrive is free and adds no storage quota of its own. Your files are still subject to Telegram's limits and Terms of Service, so keep a separate copy of anything important.</p></details>
+      </div>
+    </section>
+
     <section class="band cta-band" aria-labelledby="cta-title">
       <div class="wrap">
         <h2 id="cta-title">Turn Telegram into your drive</h2>
@@ -232,6 +247,7 @@
           <ul>
             <li><a href="docs.html#install">Install</a></li>
             <li><a href="docs.html#app-key">Telegram app key</a></li>
+            <li><a href="docs.html#transfers">Pause and resume transfers</a></li>
             <li><a href="docs.html#updates">Updates</a></li>
             <li><a href="docs.html#troubleshooting">Troubleshooting</a></li>
           </ul>
