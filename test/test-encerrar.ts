@@ -28,6 +28,30 @@ function arvore() {
 }
 
 executar('shutdown', async () => {
+  // Closing before signing in must not replace the saved index with an empty one, and an empty
+  // file left by an older version is not trusted.
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't2d-index-'));
+    try {
+      const arq = path.join(dir, 'indice.json');
+      const cheio = JSON.stringify({ app: 'xerife-teledisco', version: 1, rev: 7, savedAt: 1, meta: {}, nodes: [{ path: '/a.txt', type: 'file', size: 1, parts: [{ msgId: 5, size: 1 }], mtime: 1, ctime: 1 }] });
+      fs.writeFileSync(arq, cheio);
+      const novo = () => new Engine({ dataDir: dir, rclonePath: 'x', config: { lastBackupMsgId: 9 }, saveConfig: () => {} });
+      await novo().encerrar({ prazoMs: 500 });
+      assert.strictEqual(fs.readFileSync(arq, 'utf8'), cheio, 'index untouched when the app closes before signing in');
+      fs.writeFileSync(arq, JSON.stringify({ app: 'xerife-teledisco', version: 1, rev: 0, savedAt: 1, meta: {}, nodes: [] }));
+      const e = novo();
+      let pedido: unknown = 'none';
+      e.tg = { findLatestIndex: async (id: unknown) => { pedido = id; return { msgId: 9, data: JSON.parse(cheio), igual: false }; }, disconnect: async () => {} } as unknown as typeof e.tg;
+      await e._loadIndex(false);
+      assert.strictEqual(pedido, null, 'the copy on Telegram is requested in full');
+      assert.ok(e.index.get('/a.txt'), 'index restored from Telegram');
+      await e.encerrar({ prazoMs: 500 });
+      assert.strictEqual(JSON.parse(fs.readFileSync(arq, 'utf8')).rev, 7);
+      console.log('OK: closing before sign-in keeps the index; an empty one is restored from Telegram');
+    } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
+  }
+
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tele2drive-encerrar-'));
 
   // 1. runCmd always settles, killing a command that outlives its timeout.

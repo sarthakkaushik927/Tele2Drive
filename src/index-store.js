@@ -37,6 +37,7 @@ class IndexStore {
   }
 
   _reset() {
+    this.carregado = false; // true once it holds real data (loaded, received or changed)
     // Kept up to date by _contar(): scanning the whole index for every deleted file or state push
     // is what made thousands of small files slow.
     this._total = { files: 0, dirs: 0, bytes: 0 };
@@ -84,6 +85,7 @@ class IndexStore {
       if (n.path === '/') continue;
       this._insert(n);
     }
+    this.carregado = true;
   }
 
   toJSON() {
@@ -141,6 +143,7 @@ class IndexStore {
 
   changed() {
     this.rev++;
+    this.carregado = true;
     // Routine saves are asynchronous: a large index written with writeFileSync blocked the main
     // thread (and with it the WebDAV server that Explorer waits on) every 500 ms of activity.
     // A running timer is left alone: restarting it on every change meant that nothing was saved

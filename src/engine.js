@@ -716,7 +716,9 @@ class Engine {
   }
 
   async _loadIndex(fresh) {
-    const hasLocal = this.index.load();
+    // Revision 0 was never changed: older versions left such an empty file when they closed before
+    // signing in. Trusting it would hide every file and then back the empty index up to Telegram.
+    const hasLocal = this.index.load() && this.index.rev > 0;
     if (fresh) { if (!hasLocal) this.index.saveNow(); return; }
     try {
       const remoto = await this.tg.findLatestIndex(hasLocal ? this.config.lastBackupMsgId : null);
@@ -1135,7 +1137,8 @@ class Engine {
     this._pararTimers();
     const passo = (nome, p, ms = passoMs) => comTempo(p, ms).catch((e) => { this.log(`Shutdown: ${nome} ${e.message === 'timed out' ? 'timed out' : 'failed: ' + e.message}`); });
     await passo('unmount', this.mounter.unmount());
-    try { this.index.saveNow(); } catch (e) { this.log('Shutdown: could not save the index:', e.message); }
+    // The index is only loaded after signing in. Before that it is empty and must not replace the file.
+    try { if (this.index.carregado) this.index.saveNow(); } catch (e) { this.log('Shutdown: could not save the index:', e.message); }
     if (this.index.rev && this._backupTimer) {
       clearTimeout(this._backupTimer); this._backupTimer = null;
       await passo('index backup', this.backupNow(), backupMs);
