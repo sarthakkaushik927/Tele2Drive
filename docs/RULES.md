@@ -11,5 +11,6 @@
 - Preserve file contents and previously committed metadata when uploads fail. Never discard dirty cache entries during routine cleanup.
 - Bound background tasks and asynchronous queues. Prioritize user transfers over thumbnail and preview work.
 - Run `corepack pnpm test:ci` before publishing changes. Run the platform integration and Electron UI tests when their required runtime is available.
+- Commit locally after every finished and tested piece of work, one coherent change per commit, so it can be reverted with `git revert <commit>`. Review the staged file list first. Pushing to `main` publishes a release, so push only when the owner asks.
 - Report tests accurately. Simulated upload success is distinct from a live Telegram transfer or OS mount test.
 - Use the standalone `sarthakkaushik927/Tele2Drive` repository. Publish public packages through the release workflow on `main`.
