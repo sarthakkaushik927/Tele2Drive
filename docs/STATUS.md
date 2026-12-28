@@ -38,8 +38,8 @@ On 2026-12-28:
 
 - `test/test-transferencias.ts` covers pause, resume and cancel over real HTTP connections with simulated Telegram storage. With the pinned rclone (`serve webdav`, the same VFS write-back queue as the mount), files cancelled while paused were not sent again and a replaced file kept its previous version. This part is skipped where `vendor/rclone` is missing.
 - The real Electron app (window, IPC, engine, local server) with a temporary profile and simulated Telegram: its buttons paused, resumed and cancelled a 48 MB upload, held a new one with Pause all, and resumed a paused download with a matching SHA-256.
-- A live Telegram run was attempted, but the saved login could not be decrypted on this Windows account, so it needs a new sign-in.
-- Every suite of `test:ci` and `test:ui` passed locally. Not verified: the controls on a real WinFsp mount (WinFsp was not installed on the test machine), how Explorer reacts to a paused or cancelled download, and long pauses against live Telegram.
+- The same checks passed with a signed-in account on live Telegram, running from source on Windows: a 48 MB upload paused at 9.5 MB, resumed and finished; a 24 MB upload was held by Pause all and then cancelled; a download paused at 12 MB and resumed with a matching SHA-256. The test files were removed from Telegram. Files went through the local server directly, without a mounted drive.
+- Every suite of `test:ci` and `test:ui` passed locally. Not verified: the controls on a real WinFsp mount (WinFsp was not installed on the test machine), how Explorer reacts to a paused or cancelled download, pauses longer than a few seconds on live Telegram, and these controls in the packaged app.
 
 On 2026-12-25:
 
