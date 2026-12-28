@@ -28,6 +28,7 @@ flowchart LR
 | `src/album.ts` | Publishes small files that are ready together in one Telegram call |
 | `src/exclusoes.ts` | Background deletions, up to 100 messages per call, kept on disk until done |
 | `src/rotas.ts`, `src/baixador.ts` | Times the addresses of a data centre and downloads through the fastest |
+| `src/transferencias.ts` | Pause, resume and cancel state of transfers, their speed and the recent uploads |
 | `src/conexoes.ts` | Saved direct and proxy connections, side-by-side tests |
 | `src/cache-local.ts` | Measures and clears the local caches; never touches files waiting to upload |
 | `src/proxy.ts` | Typed SOCKS5/MTProto proxy validation and proxy link parsing |
@@ -48,6 +49,8 @@ Upload parts travel over a pool of eight dedicated MTProto connections (same aut
 When several files of up to 10 MiB are in progress, each is prepared with `messages.uploadMedia` and up to 10 are published by one `messages.sendMultiMedia`. Every file keeps its own message. A DELETE changes the index and returns; the messages are deleted in the background after checking again that no file uses them.
 
 Downloads use up to eight connections with one request each. The first chunks are spread over the regular and media-only addresses of the data centre, the rest use the fastest, and the others are timed again every two minutes with real chunks. With an MTProto proxy, or when no address answers, GramJS' own connection is used. Every part attempt times out after 120 s and every download chunk after 60 s, so a dead socket after sleep or a network change cannot hang a transfer. Segment N is finalized in the background while segment N+1 streams.
+
+A pause belongs to the file, so a request that rclone repeats stays paused. The server stops reading the request body, the parts in flight finish, and a large file gives its slot to the next one. Node cannot see a closed connection it is not reading, so a paused request is dropped when its file is sent again, moved or deleted. Cancelling an upload deletes the file through the mounted drive, otherwise rclone would send it again from its cache; the DELETE this causes is ignored when it would remove an older version already on Telegram. Pauses are kept in memory only.
 
 Unless the user turns it off, uploaded copies are evicted from the cache after 30 s without use. That is longer than the index takes to be saved (5 s at most), so a crash cannot lose both the copy and its record. When the encryption key is loaded, rclone also runs with `--vfs-cache-mode=writes`, and evicts after at most a minute. Files still waiting to upload stay in the cache unencrypted; full-disk encryption is the documented protection.
 

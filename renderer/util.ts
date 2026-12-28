@@ -7,6 +7,13 @@ export const fmt = (b: number | null | undefined): string => {
   return (b / 1024 ** i).toFixed(i ? 1 : 0) + ' ' + u[i];
 };
 
+/** Rough time left: "40 s", "12 min", "3 h 5 min". */
+export const duracao = (s: number): string => {
+  if (s < 60) return `${Math.max(1, Math.round(s))} s`;
+  const min = Math.round(s / 60);
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
+};
+
 export const num = (n: number | null | undefined) => (n || 0).toLocaleString('en-US');
 
 export const quando = (t: number | null | undefined) =>

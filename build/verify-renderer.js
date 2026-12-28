@@ -35,8 +35,8 @@ const PROBE = `(async () => {
 
   // 1) drive screen: header, letter picker, transfers with progress bars
   render({ ...base, activity: [
-    { type: 'enviando', name: 'big.iso', done: 512 * 1024 * 1024, total: 1024 * 1024 * 1024 },
-    { type: 'baixando', name: 'clip.mp4', done: 10 * 1024 * 1024 },
+    { id: 'u1', type: 'enviando', name: 'big.iso', path: '/big.iso', done: 512 * 1024 * 1024, total: 1024 * 1024 * 1024, estado: 'ativa', velocidade: 0 },
+    { id: 'd1', type: 'baixando', name: 'clip.mp4', path: '/clip.mp4', done: 10 * 1024 * 1024, estado: 'ativa', velocidade: 0 },
   ] });
   const itens = [...document.querySelectorAll('#atividade .item')];
   out.drive = {
@@ -52,6 +52,37 @@ const PROBE = `(async () => {
     secondText: itens[1] && itens[1].children[2].textContent,
     channel: el('nomeCanal').textContent,
   };
+
+  // 1b) transfer controls: speed and time left, pause/resume one or all, cancel asks first, recent list
+  const MB = 1024 * 1024;
+  const envio = (id, extra) => ({ id, type: 'enviando', name: id + '.bin', path: '/' + id + '.bin', done: 100 * MB, total: 700 * MB, estado: 'ativa', velocidade: 5 * MB, ...extra });
+  const botao = (id, a) => document.querySelector('[data-transferencia=' + id + '] [data-acao=' + a + ']');
+  window.api.__limparChamadas();
+  render({ ...base, activity: [envio('a'), envio('b', { estado: 'pausada', velocidade: 0 }), envio('c', { estado: 'fila', done: 0, velocidade: 0 })], transferencias: { todas: false, recentes: [
+    { id: 'r1', name: 'ok.bin', path: '/ok.bin', bytes: MB, estado: 'feito', em: 1 }, { id: 'r2', name: 'cut.bin', path: '/cut.bin', bytes: MB, estado: 'interrompida', em: 1 } ] } });
+  out.transfers = {
+    text: document.querySelector('[data-transferencia=a] .situacao').textContent, summary: el('resumoTransf').textContent,
+    states: [...document.querySelectorAll('#atividade .tipo')].map((x) => x.textContent), noticeHidden: !vis('avisoPausa'),
+    recent: [...document.querySelectorAll('#enviosRecentes .tipo')].map((x) => x.textContent),
+  };
+  botao('a', 'pausar').click(); botao('b', 'pausar').click();
+  await espera(60);
+  const confirmar = window.confirm;
+  window.confirm = () => false;
+  botao('a', 'cancelar').click();
+  await espera(60);
+  out.transfers.cancelNeedsYes = chamadas('cancelarTransferencia').length === 0;
+  window.confirm = () => true;
+  botao('a', 'cancelar').click();
+  el('btPausarTudo').click();
+  await espera(60);
+  el('btContinuarTudo').click();
+  el('btLimparRecentes').click();
+  await espera(60);
+  window.confirm = confirmar;
+  out.transfers.sent = window.api.__chamadas().filter((c) => /Transferencia|Tudo|Recentes/.test(c.canal)).map((c) => [c.canal, ...c.args].join(' '));
+  render({ ...base, activity: [envio('b', { estado: 'pausada', velocidade: 0 })], transferencias: { todas: true, recentes: [] } });
+  out.transfers.allPaused = { notice: vis('avisoPausa'), pauseOff: el('btPausarTudo').disabled, resumeOn: !el('btContinuarTudo').disabled, noRecent: !el('enviosRecentes') };
 
   // 2) pushed states are coalesced: 40 pushes in one go commit once, with the newest values
   window.api.__limparChamadas();
@@ -302,6 +333,12 @@ withAppPage(async (page) => {
   if (out?.erro) throw new Error(out.erro);
   const esperado = {
     drive: { screen: true, user: 'Signed in asTester', footer: 'v9.9.9', letters: ['T', 'U', 'X'], letter: 'U', items: 2, firstName: 'big.iso', firstText: '512.0 MB / 1.0 GB', firstBar: '50%', secondText: '10.0 MB', channel: 'My channel' },
+    transfers: {
+      text: '100.0 MB / 700.0 MB · 5.0 MB/s · 2 min left', summary: '2 running · 1 paused · ↑ 5.0 MB/s', states: ['Uploading', 'Paused', 'Waiting'], noticeHidden: true,
+      recent: ['Uploaded', 'Interrupted'], cancelNeedsYes: true,
+      sent: ['pausarTransferencia a', 'continuarTransferencia b', 'cancelarTransferencia a', 'pausarTudo', 'continuarTudo', 'limparRecentes'],
+      allPaused: { notice: true, pauseOff: true, resumeOn: true, noRecent: true },
+    },
     coalesced: { syncBefore: '0', after: '40', commits: true },
     hidden: { whileHidden: '40', afterShow: '919' },
     mountError: { toast: 'boom: mount failed', toastVisible: true, toastErro: true, enabled: true, letterSent: 'U' },

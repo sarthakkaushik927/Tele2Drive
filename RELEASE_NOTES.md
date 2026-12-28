@@ -1,5 +1,6 @@
 ### TeleDrive
 
+- Manage your transfers: pause, resume or cancel each upload and download, or pause everything at once from the app or the tray. The list shows speed, time left and recent uploads. Pauses last until you resume or quit TeleDrive.
 - Choose your connection: add several proxies, test them together with the direct connection, see how fast each one answers, then pick one. New installs ask before sign-in; later it is under Settings > Connection.
 - Uploaded files no longer stay in the cache folder. The local copy is removed within about a minute after the upload. You can turn this off under Settings > Uploads.
 - Thousands of small files: uploads are published in groups of up to 10, and deleting no longer waits for Telegram once per file. In our simulated test uploads were about 3 to 5 times faster and deletes finished almost at once.

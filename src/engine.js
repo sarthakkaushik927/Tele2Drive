@@ -15,6 +15,7 @@ const { Pastas } = require('./pastas');
 const cifra = require('./cifra');
 const { FilaExclusao } = require('./exclusoes');
 const { Conexoes, DIRETA } = require('./conexoes');
+const { ControleTransferencias } = require('./transferencias');
 const { medirPasta, medirUpload, limparUpload, esvaziarPasta, temEnviados } = require('./cache-local');
 
 function normalizaTelefone(p) {
@@ -69,6 +70,7 @@ class Engine {
     this.tg = null;
     this.index = new IndexStore(path.join(dataDir, 'indice.json'));
     this.server = null;
+    this.controle = new ControleTransferencias(); // here, so pauses survive a new local server
     this.mounter = new Mounter({ rclonePath, cacheDir: path.join(this._pastaCache(), 'cache'), log: this.log, pidFile: path.join(dataDir, 'rclone.pid') });
     this.segundoPlano = false;
     this._encerrado = false;
@@ -160,7 +162,8 @@ class Engine {
       winfsp: winfspInstalled(),
       rclone: this.mounter.hasRclone(),
       stats: s,
-      activity: this._atividadeVisivel(),
+      activity: this._atividadeVisivel().map((t) => this.controle.ver(t)),
+      transferencias: this.controle.resumo(),
       log: this.logLines.slice(-80),
       dataDir: this.dataDir,
       sync: this._syncInfo(),
@@ -174,8 +177,56 @@ class Engine {
    */
   _atividadeVisivel() {
     if (!this.server) return [];
-    return [...this.server.active.values()].filter((a) => a.type !== 'baixando' || a.done >= 8 * 1024 * 1024);
+    return [...this.server.active.values()].filter((a) => a.type !== 'baixando' || a.done >= 8 * 1024 * 1024 || this.controle.pausada(a));
   }
+
+  // ---------- Pause, resume and cancel transfers ----------
+  _transferencia(id) {
+    const t = this.server && this.server.active.get(id);
+    if (!t) throw new Error('This transfer has already ended.');
+    return t;
+  }
+  pausarTransferencia(id) { this.controle.pausar(this._transferencia(id)); this._emit(); }
+  continuarTransferencia(id) { this.controle.continuar(this._transferencia(id)); this._emit(); }
+  pausarTudo() {
+    this.controle.pausarTudo(this._atividadeVisivel().filter((t) => t.type === 'baixando'));
+    this.log('Transfers paused.');
+  }
+  continuarTudo() { this.controle.continuarTudo(); this.log('Transfers resumed.'); }
+  limparRecentes() { this.controle.limparRecentes(); this._emit(); }
+
+  /**
+   * Cancels a transfer. rclone keeps the file of an unfinished upload in its cache and would send it
+   * again, so the file is deleted through the mounted drive first. If that fails nothing changes.
+   */
+  async cancelarTransferencia(id) {
+    const t = this._transferencia(id);
+    if (t.type === 'baixando') {
+      for (const x of [...this.server.active.values()]) if (x.type === t.type && x.path === t.path) this.controle.cancelar(x);
+    } else {
+      if (t.cancelando) return;
+      t.cancelando = true;
+      this._emit();
+      try { await this._apagarNaoEnviado(t.path); }
+      catch (e) { t.cancelando = false; this._emit(); throw e; }
+      this.controle.cancelar(t);
+    }
+    this.log(`${t.type === 'baixando' ? 'Download' : 'Upload'} cancelled: ${t.path}`);
+  }
+
+  async _apagarNaoEnviado(p) {
+    if (this.mounter.mode !== 'rclone' || !this.mounter.letter) return; // no cache behind the drive
+    const desproteger = this.server.protegerVersao(p);
+    const arquivo = path.join(this._raizMontada(), ...p.split('/').filter(Boolean));
+    // Protected until the deletion really ends, even if it outlasts the time limit here.
+    const apagado = fs.promises.unlink(arquivo).finally(desproteger);
+    apagado.catch(() => {});
+    try { await comTempo(apagado, 30000); }
+    catch (e) {
+      if (e.code !== 'ENOENT') throw new Error(`Could not cancel the upload (${e.code || e.message}). Close the programs using this file and try again.`);
+    }
+  }
+  _raizMontada() { return process.platform === 'win32' ? `${this.mounter.letter}:\\` : mountPath(this.mounter.letter); }
 
   // ---------- Proxy (#10 MTProto, #11 SOCKS5) ----------
   /**
@@ -915,7 +966,7 @@ class Engine {
       conta: String(this.config.channel?.id || ''),
     });
     this.server = new DriveServer({
-      exclusoes: this.exclusoes,
+      exclusoes: this.exclusoes, controle: this.controle,
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
       ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); } },
     });

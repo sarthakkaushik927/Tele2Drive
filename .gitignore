@@ -37,3 +37,4 @@ src/conexoes.js
 src/exclusoes.js
 src/prazo.js
 src/rotas.js
+src/transferencias.js

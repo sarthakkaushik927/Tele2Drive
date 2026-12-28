@@ -5,7 +5,14 @@ export type Resposta<T = unknown> = { ok: true; data?: T } | { ok: false; error:
 
 export interface Usuario { name?: string; phone?: string }
 export interface Montagem { letter: string; mode: 'rclone' | string; path?: string }
-export interface Atividade { type: string; name: string; done: number; total?: number }
+export interface Atividade {
+  id: string; type: 'enviando' | 'baixando' | string; name: string; path: string; done: number; total?: number;
+  estado: 'ativa' | 'pausada' | 'fila' | 'cancelando';
+  /** Bytes per second over the last seconds; 0 while unknown. */
+  velocidade: number;
+}
+export interface EnvioRecente { id: string; name: string; path: string; bytes: number; estado: 'feito' | 'cancelada' | 'interrompida'; em: number }
+export interface Transferencias { todas: boolean; recentes: EnvioRecente[] }
 export interface Pasta { chave: string; path: string; title?: string; arquivos: number; off?: boolean; apagado?: boolean }
 export interface SyncInfo {
   rodando?: boolean;
@@ -66,6 +73,7 @@ export interface Estado {
   winfsp: boolean;
   stats: { bytes: number; files: number; dirs: number };
   activity: Atividade[];
+  transferencias?: Transferencias;
   log: string[];
   sync?: SyncInfo | null;
   previas: PreviasInfo | null;
@@ -125,6 +133,12 @@ export interface PreloadApi {
   desmontar: Chamada;
   instalarWinfsp: Chamada;
   abrirUnidade: Chamada;
+  pausarTransferencia: Chamada<[id: string]>;
+  continuarTransferencia: Chamada<[id: string]>;
+  cancelarTransferencia: Chamada<[id: string]>;
+  pausarTudo: Chamada;
+  continuarTudo: Chamada;
+  limparRecentes: Chamada;
   letras: Chamada<[], string[]>;
   backup: Chamada;
   conversas: Chamada<[], Conversa[]>;

@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { norm, parentOf, baseOf } = require('./index-store');
+const { ControleTransferencias } = require('./transferencias');
 
 // Telegram retains partially uploaded chunks for a limited time. Finalize smaller
 // documents so a slow connection doesn't have to keep an entire 2 GB upload alive.
@@ -35,8 +36,11 @@ class DriveServer {
    * @param {() => void} [o.onActivity]
    * @param {object} [o.ganchos]
    * @param {import('./exclusoes').FilaExclusao} [o.exclusoes]  background deletions; without it they run right away
+   * @param {import('./transferencias').ControleTransferencias} [o.controle]  pauses; pass one to keep them across servers
    */
-  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, exclusoes }) {
+  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, exclusoes, controle }) {
+    this.controle = controle || new ControleTransferencias();
+    this._protegidas = new Map(); // path -> version that the next DELETE must keep
     this.exclusoes = exclusoes || null;
     this._carencias = new Map(); // timer -> replaced parts waiting out carenciaApagar
     this._grandes = 0;           // large uploads running
@@ -50,7 +54,7 @@ class DriveServer {
     this.server = null;
     this.port = 0;
     this.carenciaApagar = 2 * 60 * 1000; // versão antiga de um arquivo substituído: apaga depois de 2 min
-    this.active = new Map(); // id -> {type, name, done, total}
+    this.active = new Map(); // id -> Transferencia (src/transferencias.ts)
   }
 
   listen(port = 0) {
@@ -78,21 +82,50 @@ class DriveServer {
   }
 
   _fail(res, e) {
-    const map = { ENOENT: 404, EEXIST: 412, EISDIR: 405, ENOTDIR: 409, EPERM: 403, EACCES: 403, EINVAL: 400 };
+    const map = { ENOENT: 404, EEXIST: 412, EISDIR: 405, ENOTDIR: 409, EPERM: 403, EACCES: 403, ECANCELED: 403, EINVAL: 400 };
     const code = map[e.code] || 500;
     if (code === 500) this.log('Error:', e.stack || e.message);
     if (!res.headersSent) { res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' }); }
     res.end(String(e.message || e));
   }
 
-  _track(type, name, total) {
-    const id = crypto.randomBytes(4).toString('hex');
-    const t = { id, type, name, done: 0, total, started: Date.now() };
-    this.active.set(id, t);
+  _track(type, p, total) {
+    const t = this.controle.criar(crypto.randomBytes(4).toString('hex'), type, baseOf(p), p, total);
+    this.active.set(t.id, t);
     this.onActivity();
     return t;
   }
-  _untrack(t) { this.active.delete(t.id); this.onActivity(); }
+  _untrack(t, ok) {
+    this.active.delete(t.id);
+    this.controle.terminar(t, ok, ![...this.active.values()].some((x) => x.type === t.type && x.path === t.path));
+    this.onActivity();
+  }
+  _progresso(t) {
+    this.controle.progresso(t);
+    if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); }
+  }
+
+  /**
+   * Drops paused uploads of `p` (or inside it). Nothing reads from the socket of a paused upload, so
+   * Node cannot tell that rclone closed it; resuming one later would bring back an old file.
+   */
+  _descartarPausados(p) {
+    for (const t of this.active.values()) {
+      if (t.type === 'enviando' && (t.path === p || t.path.startsWith(p + '/')) && this.controle.pausada(t)) this.controle.descartar(t);
+    }
+  }
+
+  /**
+   * Cancelling an upload deletes the file from the mounted drive, which also sends a DELETE. When the
+   * upload was replacing a file, that DELETE must not remove the version already on Telegram.
+   * Returns the function that ends the protection.
+   */
+  protegerVersao(p) {
+    const node = this.index.get(p);
+    if (node && node.type === 'file') this._protegidas.set(p, this._versao(node));
+    return () => this._protegidas.delete(p);
+  }
+  _versao(node) { return `${(node.parts || []).map(tagParte).join('-')}:${node.size}`; }
 
   _pathOf(req) {
     const u = new URL(req.url, 'http://x');
@@ -202,6 +235,7 @@ class DriveServer {
       this.log('Encrypted file without the password on this PC:', node.path, '(enter the password in Settings > Encryption)');
       res.writeHead(403); return res.end('Encrypted file: the encryption password is missing on this PC');
     }
+    if (req.method === 'GET' && this.controle.leituraRecusada(p)) { res.writeHead(403); return res.end('Download cancelled'); }
     const ext = path.extname(node.path).toLowerCase();
     const headers = {
       'Content-Type': MIME[ext] || 'application/octet-stream',
@@ -214,9 +248,10 @@ class DriveServer {
     res.writeHead(status, headers);
     if (req.method === 'HEAD' || size === 0) return res.end();
 
-    const t = this._track('baixando', baseOf(node.path), end - start + 1);
+    const t = this._track('baixando', node.path, end - start + 1);
     let aborted = false;
-    res.on('close', () => { aborted = true; });
+    res.on('close', () => { aborted = true; t.parar.abort(); });
+    t.parar.signal.addEventListener('abort', () => { aborted = true; res.destroy(); }, { once: true });
     try {
       let partStart = 0;
       for (const part of node.parts) {
@@ -225,9 +260,9 @@ class DriveServer {
           const s = Math.max(start, partStart) - partStart;
           const e = Math.min(end, partEnd) - partStart;
           for await (const buf of this.storage.readRange(part, s, e)) {
-            if (aborted) break;
+            if (aborted || (this.controle.pausada(t) && !(await this.controle.passar(t)))) break;
             t.done += buf.length;
-            if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); }
+            this._progresso(t);
             if (!res.write(buf)) await new Promise((r) => { const ok = () => { res.off('drain', ok); res.off('close', ok); r(); }; res.on('drain', ok); res.on('close', ok); });
           }
         }
@@ -246,7 +281,7 @@ class DriveServer {
         } catch {}
       }
       res.destroy(e);
-    } finally { this._untrack(t); }
+    } finally { this._untrack(t, !aborted); }
   }
 
   async _put(req, res, p) {
@@ -264,6 +299,7 @@ class DriveServer {
 
     // Envio direto: o que chega da unidade vai na hora para o Telegram, sem passar por arquivo no disco.
     // Large files are split into independent Telegram documents, finalized one at a time.
+    this._descartarPausados(p); // rclone is sending this file again: the paused request is dead
     const name = baseOf(p);
     const cl = req.headers['content-length'];
     const total = cl !== undefined && /^\d+$/.test(cl) ? Number(cl) : null;
@@ -273,8 +309,36 @@ class DriveServer {
     // Telegram drops the parts of a file that takes too long, so large files go a few at a time.
     // Small ones never wait: they are what makes a copy of many files slow.
     const grande = total === null || total > ENVIO_GRANDE;
-    if (grande) await this._vagaGrande();
-    const t = this._track('enviando', name, total || 0);
+    const t = this._track('enviando', p, total || 0);
+    const sinal = t.parar.signal;
+    req.once('aborted', () => t.parar.abort());
+    // Also covers a client that leaves after its whole file arrived here.
+    if (res.once) res.once('close', () => { if (!res.writableFinished) t.parar.abort(); });
+    if (req.aborted) t.parar.abort();
+    const cancelado = () => Object.assign(new Error('Upload cancelled'), t.cancelando ? { code: 'ECANCELED' } : {});
+    let comVaga = false, ok = false;
+    const soltarVaga = () => { if (comVaga) { comVaga = false; this._liberarGrande(); } };
+    // Returns when the upload may go on. A paused one gives its slot to the next large file.
+    const liberado = async () => {
+      while (!(await this.controle.passar(t)) || (grande && !comVaga)) {
+        if (sinal.aborted) throw cancelado();
+        t.fila = true;
+        try { await this._vagaGrande(sinal); } finally { t.fila = false; }
+        if (sinal.aborted) { this._liberarGrande(); throw cancelado(); }
+        comVaga = true;
+        if (this.controle.pausada(t)) soltarVaga();
+      }
+      this.onActivity();
+    };
+    const pausa = async () => {
+      if (!this.controle.pausada(t)) return;
+      soltarVaga();
+      const e = envio;
+      if (e && e.pausar) e.pausar(true);
+      this.onActivity();
+      await liberado();
+      if (e && e.pausar) e.pausar(false);
+    };
     let ref = null, envio = null, noEnvio = 0, nSeg = 0;
     // Segment N is finalized (wait for its last parts + messages.sendMedia, which makes Telegram
     // assemble up to 256 MiB) in the background while segment N+1 keeps streaming. At most one
@@ -286,10 +350,11 @@ class DriveServer {
       let n = 0;
       for (const v of progresso.values()) n += v;
       t.done = n;
-      if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); }
+      this._progresso(t);
     };
     let old;
     try {
+      await liberado();
       ref = this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null;
       const abrir = () => {
         const i = nSeg++;
@@ -323,14 +388,12 @@ class DriveServer {
         });
         finalizando.catch(() => {});
       };
-      let fim = false;
-      const abort = () => { fim = true; if (envio) envio.cancelar(); };
-      req.once('aborted', abort);
-      if (req.aborted) abort();
+      sinal.addEventListener('abort', () => { if (envio) envio.cancelar(); }, { once: true });
       for await (let chunk of req) {
         while (chunk.length) {
           if (erroFundo) throw erroFundo;
-          if (fim || req.aborted) throw new Error('Upload cancelled');
+          await pausa();
+          if (sinal.aborted) throw cancelado();
           if (!envio) abrir();
           const take = Math.min(chunk.length, PART_SIZE - noEnvio);
           await envio.escrever(chunk.subarray(0, take));
@@ -339,18 +402,20 @@ class DriveServer {
           if (noEnvio >= PART_SIZE) await fechar();
         }
       }
-      if (fim || req.aborted) throw new Error('Upload cancelled');
+      await pausa();
+      if (sinal.aborted) throw cancelado();
       if (envio && noEnvio > 0) await fechar();
       if (finalizando) await finalizando;
-      if (fim || req.aborted) throw new Error('Upload cancelled');
+      if (sinal.aborted) throw cancelado();
       const recebido = parts.reduce((a, x) => a + x.size, 0);
       if (envio || parts.length !== nSeg || parts.some((x) => !x)) throw new Error('Upload segment missing');
       if (total !== null && recebido !== total) throw new Error(`Incomplete upload (${recebido} of ${total} bytes)`);
       // Publish only after every part has been finalized in Telegram. If indexing
       // fails (for example, the parent folder vanished), clean up the new parts.
       old = this.index.putFile(p, { size: recebido, parts });
+      ok = true;
     } catch (e) {
-      const motivo = erroFundo || e;
+      const motivo = t.cancelando ? cancelado() : erroFundo || e;
       for (const x of abertos.keys()) x.cancelar();
       // A segment being finalized may still land in Telegram: wait for it, then delete everything.
       if (finalizando) await finalizando.catch(() => {});
@@ -358,8 +423,8 @@ class DriveServer {
       if (subidos.length) this.storage.deleteMessages(subidos.map((x) => x.msgId), ref).catch(() => {});
       throw motivo;
     } finally {
-      if (grande) this._liberarGrande();
-      this._untrack(t);
+      soltarVaga();
+      this._untrack(t, ok);
     }
 
     // grava no índice e apaga a versão antiga (se ninguém mais usa)
@@ -399,9 +464,15 @@ class DriveServer {
   /** Só mensagens dos canais do TeleDisco (principal e pastas) que nenhum arquivo usa; conversas importadas nunca são apagadas. */
   _semUso(parts) { return parts.filter((x) => !(x.chat && !x.dono) && !this.index.emUso(x)); }
 
-  async _vagaGrande() {
+  /** Takes a slot for a large file. An aborted wait throws and takes none. */
+  async _vagaGrande(sinal) {
     if (this._grandes < GRANDES_JUNTOS) { this._grandes++; return; }
-    await new Promise((r) => this._esperaGrandes.push(r)); // the slot is handed over, not released
+    await new Promise((resolve, reject) => { // the slot is handed over, not released
+      const desistir = () => { this._esperaGrandes.splice(this._esperaGrandes.indexOf(entrar), 1); reject(new Error('Upload cancelled')); };
+      const entrar = () => { sinal.removeEventListener('abort', desistir); resolve(); };
+      this._esperaGrandes.push(entrar);
+      sinal.addEventListener('abort', desistir, { once: true });
+    });
   }
   _liberarGrande() {
     const proximo = this._esperaGrandes.shift();
@@ -409,6 +480,13 @@ class DriveServer {
   }
 
   async _delete(req, res, p) {
+    const node = this.index.get(p);
+    if (node && this._protegidas.has(p) && this._protegidas.get(p) === this._versao(node)) {
+      this._protegidas.delete(p);
+      res.writeHead(204);
+      return res.end();
+    }
+    this._descartarPausados(p);
     const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(p) : false;
     const removed = this.index.remove(p);
     if (!manter) await this._deleteOrphans(removed);
@@ -434,6 +512,7 @@ class DriveServer {
     try { dest = norm(decodeURIComponent(new URL(destHeader, 'http://x').pathname)); } catch { res.writeHead(400); return res.end(); }
     const overwrite = (req.headers.overwrite || 'T').toUpperCase() !== 'F';
     const existed = !!this.index.get(dest);
+    if (req.method === 'MOVE') this._descartarPausados(p);
     const removed = req.method === 'MOVE' ? this.index.move(p, dest, overwrite) : this.index.copy(p, dest, overwrite);
     await this._deleteOrphans(removed);
     if (this.ganchos.aoMover) this.ganchos.aoMover(p, dest, req.method === 'COPY');

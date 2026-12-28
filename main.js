@@ -193,14 +193,16 @@ let trayChave = null;
 function updateTray(state) {
   if (!tray) return;
   const m = state && state.mounted;
-  const chave = JSON.stringify([m ? m.letter : null, state && state.status]);
+  const pausado = !!(state && state.transferencias && state.transferencias.todas);
+  const chave = JSON.stringify([m ? m.letter : null, state && state.status, pausado]);
   if (chave === trayChave) return;
   trayChave = chave;
-  tray.setToolTip(m ? `TeleDrive — ${mountPath(m.letter)} mounted` : 'TeleDrive');
+  tray.setToolTip(m ? `TeleDrive — ${mountPath(m.letter)} mounted${pausado ? ' (transfers paused)' : ''}` : 'TeleDrive');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open TeleDrive', click: () => mostrarJanela() },
     m ? { label: 'Open drive', click: () => shell.openPath(mountPath(m.letter)) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
+    ...(m || pausado ? [pausado ? { label: 'Resume transfers', click: () => engine.continuarTudo() } : { label: 'Pause transfers', click: () => engine.pausarTudo() }] : []),
     { type: 'separator' },
     { label: 'Quit', click: () => quitApp() },
   ]));
@@ -367,6 +369,12 @@ ipcMain.handle('instalarWinfsp', wrap(async () => {
   return true;
 }));
 ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(mountPath(engine.mounter.letter)); }));
+ipcMain.handle('pausarTransferencia', wrap((id) => engine.pausarTransferencia(id)));
+ipcMain.handle('continuarTransferencia', wrap((id) => engine.continuarTransferencia(id)));
+ipcMain.handle('cancelarTransferencia', wrap((id) => engine.cancelarTransferencia(id)));
+ipcMain.handle('pausarTudo', wrap(() => engine.pausarTudo()));
+ipcMain.handle('continuarTudo', wrap(() => engine.continuarTudo()));
+ipcMain.handle('limparRecentes', wrap(() => engine.limparRecentes()));
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));

@@ -363,7 +363,7 @@ class TelegramStorage {
   /**
    * Envio direto, sem arquivo temporário: os bytes que chegam da unidade vão sendo mandados ao Telegram
    * em pedaços de 512 KB. 'tamanho' (se conhecido) evita guardar nada; sem ele, guarda até 10 MB na memória.
-   * Retorna {escrever(buf), concluir(caption) -> {msgId, size, cx?}, cancelar()}.
+   * Retorna {escrever(buf), concluir(caption) -> {msgId, size, cx?}, cancelar(), pausar(v)}.
    */
   novoEnvio({ nome, tamanho, ref, cifrar, onProgress, sozinho = false }) {
     const tg = this;
@@ -374,13 +374,16 @@ class TelegramStorage {
     const rodizio = tg._upRodizio++;
     const pequeno = Number.isFinite(tamanho) && tamanho <= UP_GRANDE && !sozinho;
     if (pequeno) tg._pequenos++;
-    let encerrado = false;
+    let encerrado = false, emPausa = false;
+    const sairDaConta = () => {
+      tg._activeUploads--;
+      if (!tg._activeUploads) setImmediate(() => tg._rodarFila());
+    };
     const encerrar = () => {
       if (encerrado) return;
       encerrado = true;
-      tg._activeUploads--;
       if (pequeno) tg._pequenos--;
-      if (!tg._activeUploads) setImmediate(() => tg._rodarFila());
+      if (!emPausa) sairDaConta();
     };
     const conhecido = Number.isFinite(tamanho) && tamanho >= 0;
     let grande = conhecido ? tamanho > UP_GRANDE : null; // null = ainda não sabe
@@ -513,6 +516,12 @@ class TelegramStorage {
           if (msg.media) tg._rememberMessage(chave + ':' + msg.id, msg);
           return cif ? { msgId: msg.id, size: recebido, cx: cif.iv } : { msgId: msg.id, size: recebido };
         } finally { encerrar(); }
+      },
+      /** A paused upload does not count as active, so previews are not held back by it. */
+      pausar(v) {
+        if (encerrado || emPausa === !!v) return;
+        emPausa = !!v;
+        if (emPausa) sairDaConta(); else tg._activeUploads++;
       },
       cancelar() { cancelado = true; pend = []; pendTam = 0; pararEspera(); encerrar(); },
       get recebido() { return recebido; },

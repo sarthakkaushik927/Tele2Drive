@@ -1,34 +1,9 @@
 import React, { memo, useState } from 'react';
-import { api, type Atividade } from '../api';
-import { chamar, iguaisJson, logado, toast, useLoja } from '../store';
+import { api } from '../api';
+import { chamar, logado, toast, useLoja } from '../store';
 import { cx, fmt, num, useAcao } from '../util';
 import { BETA } from './LoginPanel';
-
-/** Engine transfer types are Portuguese identifiers; show them in English. */
-const TIPOS: Record<string, string> = { enviando: 'Uploading', baixando: 'Downloading' };
-
-const NENHUMA: Atividade[] = [];
-
-/** Transfers list: the only part of the drive screen that changes on every progress tick. */
-const Transferencias = memo(function Transferencias({ visivel }: { visivel: boolean }) {
-  const lista = useLoja((l) => (visivel && l.estado ? l.estado.activity : NENHUMA), iguaisJson);
-  if (!lista.length) return <div id="atividade" className="atividade"><p className="vazio">No transfers right now.</p></div>;
-  return (
-    <div id="atividade" className="atividade">
-      {lista.map((a, i) => {
-        const pct = a.total ? Math.min(100, (a.done / a.total) * 100) : 0;
-        return (
-          <div className="item" key={`${a.type}:${a.name}:${i}`}>
-            <span className="tipo">{TIPOS[a.type] ?? a.type}</span>
-            <span className="nome">{a.name}</span>
-            <span>{a.total ? `${fmt(a.done)} / ${fmt(a.total)}` : fmt(a.done)}</span>
-            <div className="barra"><i style={{ width: `${pct.toFixed(1)}%` }}></i></div>
-          </div>
-        );
-      })}
-    </div>
-  );
-});
+import { TransfersCard } from './TransfersCard';
 
 export const DrivePanel = memo(function DrivePanel({ visivel }: { visivel: boolean }) {
   const v = useLoja((l) => {
@@ -95,10 +70,7 @@ export const DrivePanel = memo(function DrivePanel({ visivel }: { visivel: boole
         <div className="numero"><b id="nModo">{v.modo}</b><span>mode</span></div>
       </div>
 
-      <div className="cartao">
-        <h2>Transfers</h2>
-        <Transferencias visivel={visivel} />
-      </div>
+      <TransfersCard visivel={visivel} />
       <div className={cx('aviso', (!v.windows || v.winfsp) && 'oculto')} id="avisoWinfsp">
         <span>The <b>WinFsp</b> component is missing: without it the drive only accepts files up to 50 MB. It ships with TeleDrive, just install it (Windows will ask for permission).</span>
         <button className="prim" id="btWinfsp" disabled={instalando} onClick={aoInstalar}>Install WinFsp</button>

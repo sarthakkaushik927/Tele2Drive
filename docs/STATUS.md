@@ -2,6 +2,7 @@
 
 ## Implemented
 
+- Transfer controls (`src/transferencias.ts`): pause, resume and cancel per transfer, pause all (also in the tray), speed, time left and recent uploads.
 - Connection chooser: saved direct and proxy connections (encrypted `conexoesSalvas`), tested side by side without an app key, first-run step before sign-in, Settings > Connection.
 - Thousands of small files: grouped publishing (`src/album.ts`), background grouped deletions (`src/exclusoes.ts`), constant-time index totals and message use counts, 24 rclone transfers with three large uploads at a time, eight upload connections with 16 parts in flight.
 - Uploaded copies leave the rclone cache after 30 s by default (`apagarAposEnvio`). Settings > Storage & cache measures and clears every cache and keeps files waiting to upload.
@@ -32,6 +33,11 @@
 - TeleDrive is the display and installer name. The repository slug, download asset filenames and profile name remain compatible with standalone Tele2Drive 0.11.2.
 
 ## Verification
+
+On 2026-12-28:
+
+- `test/test-transferencias.ts` covers pause, resume and cancel over real HTTP connections with simulated Telegram storage. With the pinned rclone (`serve webdav`, the same VFS write-back queue as the mount), files cancelled while paused were not sent again and a replaced file kept its previous version. This part is skipped where `vendor/rclone` is missing.
+- Every suite of `test:ci` and `test:ui` passed locally. Not verified: the controls on a real WinFsp mount (WinFsp was not installed on the test machine), how Explorer reacts to a paused or cancelled download, and long pauses against live Telegram.
 
 On 2026-12-25:
 

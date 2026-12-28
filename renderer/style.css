@@ -103,10 +103,23 @@ button:disabled { opacity: .52; cursor: default; }
 .numero span { font-size: 12px; }
 
 .atividade { display: flex; flex-direction: column; gap: 10px; }
-.item { display: grid; grid-template-columns: minmax(0, 90px) minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13px; }
+.item { display: grid; grid-template-columns: minmax(0, 90px) minmax(0, 1fr) auto auto; gap: 8px; align-items: center; font-size: 13px; }
 .item .tipo { color: var(--accent); }
 .item .nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item .barra { grid-column: 1 / -1; }
+.item.pausada .barra i { opacity: .45; }
+.situacao { font-size: 12px; font-variant-numeric: tabular-nums; }
+.item-botoes { display: flex; gap: 6px; }
+.item-botoes .sec, .transf-topo .sec, .recentes .sec { padding: 5px 9px; font-size: 12px; white-space: nowrap; }
+.transf-topo { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.transf-topo .acoes { margin-left: auto; }
+.recentes { font-size: 13px; }
+.recentes ul { list-style: none; margin: 0 0 8px; padding: 0; max-height: 220px; overflow: auto; }
+.recentes li { display: grid; grid-template-columns: minmax(0, 90px) minmax(0, 1fr) auto; gap: 8px; padding: 4px 0; }
+.recentes .tipo { color: var(--accent); }
+.recentes .tipo.falha { color: var(--ink); font-weight: 650; }
+.recentes .nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recentes .dica { margin-bottom: 8px; }
 .barra, progress { height: 8px; border: 1px solid var(--ink); background: var(--surface); overflow: hidden; }
 .barra i { display: block; height: 100%; background: var(--accent); }
 progress { appearance: none; width: 100%; }
@@ -204,6 +217,11 @@ label.con-nome { cursor: pointer; }
 @media (max-width: 900px) {
   .ajustes .con { grid-template-columns: minmax(0, 1fr) auto; }
   .ajustes .con-nome { grid-column: 1 / -1; }
+}
+@media (max-width: 860px) {
+  .item { grid-template-columns: minmax(0, 90px) minmax(0, 1fr) auto; }
+  .item .situacao { grid-column: 1 / 3; grid-row: 2; }
+  .item .item-botoes { grid-column: 3; grid-row: 1 / 3; }
 }
 @media (max-width: 660px) {
   .ajustes { grid-template-columns: minmax(0, 1fr); gap: 14px; }
